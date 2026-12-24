@@ -10,7 +10,7 @@ import { useFinance } from './hooks/useFinance'
 import { createPurchase, createTransaction, deleteCategory, deletePurchase, deletePurchases, deleteTransaction, endRecurrence, markInstallmentsPaid, payOccurrence, saveCategory, unpayOccurrence, setInstallmentStatus, setTransactionStatus, updateBalance, updatePurchase, updateTransaction, type PurchaseInput } from './services/finance'
 import type { Category, Installment, Purchase, Recurrence, Transaction, TransactionKind, WorkspaceData } from './types'
 import { calculateProjection, currency, entryFromInstallment, entryFromOccurrence, formatDate, indexPayments, localDate, monthKey, monthLabel, monthOccurrences, monthSummary, occurrencesBetween, recurrenceLabel, sumEntries, todayKey, type MonthEntry, type Occurrence, type PaymentIndex } from './utils/finance'
-import { BottomSheet, ConfirmDialog, EmptyState, EntryRow, ModalFrame, moneyInput, parseMoney, shortDate } from './components/ui'
+import { BottomSheet, ConfirmDialog, EmptyState, EntryRow, ModalFrame, moneyInput, parseMoney, Segmented, shortDate } from './components/ui'
 import VehiclesPage from './components/VehiclesPage'
 import './styles.css'
 
@@ -417,10 +417,6 @@ function HistoryPage({ data, schedule, finishedIds, busy, onReopen, onDelete }: 
     </div>
     {confirm && <ConfirmDialog title={confirm.title} text={confirm.text} confirmLabel={confirm.label} onCancel={() => setConfirm(null)} onConfirm={() => { onDelete(confirm.ids); setExpanded([]); setConfirm(null) }} />}
   </>
-}
-
-function Segmented<T extends string>({ value, options, onChange, label }: { value: T; options: [T, string][]; onChange: (value: T) => void; label: string }) {
-  return <div className="segmented" role="tablist" aria-label={label}>{options.map(([id, text]) => <button key={id} role="tab" aria-selected={value === id} className={value === id ? 'segmented-active' : ''} onClick={() => onChange(id)}>{text}</button>)}</div>
 }
 
 /** Tudo o que vence no mês em um só lugar: parcelas, despesas e receitas. */

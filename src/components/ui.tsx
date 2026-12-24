@@ -64,3 +64,7 @@ export function ConfirmDialog({ title, text, confirmLabel = 'Excluir', onCancel,
 }
 
 export function EmptyState({ icon: Icon, title, text, action }: { icon: LucideIcon; title: string; text: string; action?: ReactNode }) { return <div className="empty-state"><div className="empty-state-icon"><Icon size={22} /></div><h3>{title}</h3><p>{text}</p>{action}</div> }
+
+export function Segmented<T extends string>({ value, options, onChange, label }: { value: T; options: [T, string][]; onChange: (value: T) => void; label: string }) {
+  return <div className="segmented" role="tablist" aria-label={label}>{options.map(([id, text]) => <button key={id} role="tab" aria-selected={value === id} className={value === id ? 'segmented-active' : ''} onClick={() => onChange(id)}>{text}</button>)}</div>
+}

@@ -6,7 +6,7 @@ function client() {
   return supabase
 }
 
-export type VehicleInput = Pick<Vehicle, 'kind' | 'name' | 'plate' | 'renavam' | 'year' | 'current_km'>
+export type VehicleInput = Pick<Vehicle, 'kind' | 'name' | 'plate' | 'year' | 'current_km'>
 export type MaintenanceInput = Pick<VehicleMaintenance, 'kind' | 'title' | 'service_date' | 'odometer_km' | 'cost' | 'next_km' | 'next_date' | 'notes'>
 export type ExpenseOption = 'none' | 'pending' | 'paid'
 export type ChargeInput = { charge: VehicleCharge; description: string; total: number; count: number; firstDue: string }

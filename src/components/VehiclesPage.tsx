@@ -1,11 +1,10 @@
 import { useState, type FormEvent } from 'react'
-import { ArrowRight, Car, Check, Copy, ExternalLink, Landmark, Motorbike, Pencil, Plus, Trash2, Wrench } from 'lucide-react'
+import { ArrowRight, Car, Motorbike, Pencil, Plus, Trash2, Wrench } from 'lucide-react'
 import { addCharge, addMaintenance, deleteMaintenance, deleteVehicle, saveVehicle, updateMaintenance, updateVehicleKm, type ChargeInput, type ExpenseOption, type MaintenanceInput, type VehicleInput } from '../services/vehicles'
 import type { MaintenanceKind, Transaction, Vehicle, VehicleCharge, VehicleKind, VehicleMaintenance, WorkspaceData } from '../types'
 import { currency, entryFromOccurrence, formatDate, localDate, sumEntries, todayKey, type Occurrence } from '../utils/finance'
-import { BottomSheet, ConfirmDialog, EmptyState, EntryRow, ModalFrame, moneyInput, parseMoney, shortDate } from './ui'
+import { BottomSheet, ConfirmDialog, EmptyState, EntryRow, ModalFrame, moneyInput, parseMoney, Segmented, shortDate } from './ui'
 
-const OFFICIAL_LOOKUP = 'https://www.gov.br/pt-br/servicos/consultar-dados-de-veiculo-na-base-renavam'
 const SOON_KM = 500
 const SOON_DAYS = 15
 
@@ -17,7 +16,7 @@ const kmInput = (value: number | null | undefined) => value == null ? '' : new I
 const maskKm = (value: string) => { const digits = value.replace(/\D/g, '').slice(0, 7); return digits ? kmInput(Number(digits)) : '' }
 const VehicleIcon = ({ kind, size }: { kind: VehicleKind; size: number }) => kind === 'motorcycle' ? <Motorbike size={size} /> : <Car size={size} />
 
-type Reminder = { item: VehicleMaintenance; state: 'late' | 'soon' | 'ok'; text: string }
+type Reminder = { item: VehicleMaintenance; state: 'late' | 'soon' | 'ok'; text: string; left: number }
 /** Próximo serviço de cada tipo, a partir do registro mais recente. */
 function remindersFor(vehicle: Vehicle, history: VehicleMaintenance[]): Reminder[] {
   const latest = new Map<string, VehicleMaintenance>()
@@ -32,8 +31,20 @@ function remindersFor(vehicle: Vehicle, history: VehicleMaintenance[]): Reminder
       kmLeft == null ? '' : kmLeft < 0 ? `passou ${km(-kmLeft)}` : kmLeft === 0 ? 'chegou a hora' : `faltam ${km(kmLeft)}`,
       item.next_date ? `${daysLeft! < 0 ? 'venceu' : 'até'} ${shortDate(item.next_date)}` : '',
     ]
-    return { item, state: late ? 'late' : soon ? 'soon' : 'ok', text: parts.filter(Boolean).join(' · ') }
-  }).sort((a, b) => order[a.state] - order[b.state])
+    const total = (from: string, to: string) => new Date(`${to}T12:00:00`).getTime() - new Date(`${from}T12:00:00`).getTime()
+    const shares = [
+      kmLeft != null ? kmLeft / (item.next_km! - item.odometer_km) : 1,
+      item.next_date ? total(todayKey(), item.next_date) / total(item.service_date, item.next_date) : 1,
+    ]
+    const left = Math.round(Math.min(1, Math.max(0, Math.min(...shares))) * 100)
+    return { item, left, state: late ? 'late' : soon ? 'soon' : 'ok', text: parts.filter(Boolean).join(' · ') }
+  }).sort((a, b) => order[a.state] - order[b.state] || a.left - b.left)
+}
+
+/** Quanto resta do intervalo até a próxima manutenção. */
+function Gauge({ left, late }: { left: number; late: boolean }) {
+  const length = 2 * Math.PI * 27
+  return <svg className="vehicle-gauge" viewBox="0 0 64 64" role="img" aria-label={late ? 'Prazo vencido' : `Resta ${left}% do intervalo`}><circle cx="32" cy="32" r="27" /><circle className="vehicle-gauge-value" cx="32" cy="32" r="27" strokeDasharray={length} strokeDashoffset={late ? 0 : length * (1 - left / 100)} transform="rotate(-90 32 32)" /><text x="32" y="37" textAnchor="middle">{late ? '!' : `${left}%`}</text></svg>
 }
 
 type Dialog = { type: 'vehicle'; vehicle: Vehicle | null } | { type: 'km' } | { type: 'charge' } | { type: 'maintenance'; item: VehicleMaintenance | null } | null
@@ -44,7 +55,8 @@ export default function VehiclesPage({ data, userId, busy, act, onToggle }: { da
   const [dialog, setDialog] = useState<Dialog>(null)
   const [detail, setDetail] = useState<VehicleMaintenance | null>(null)
   const [confirm, setConfirm] = useState<'vehicle' | VehicleMaintenance | null>(null)
-  const [copied, setCopied] = useState('')
+  const [tab, setTab] = useState<'care' | 'bills'>('care')
+  const [showAll, setShowAll] = useState(false)
   const [showPaid, setShowPaid] = useState(false)
   const vehicle = data.vehicles.find((item) => item.id === selectedId) ?? data.vehicles[0]
   const transport = data.categories.find((item) => item.name.toLowerCase() === 'transporte')?.id ?? null
@@ -61,36 +73,35 @@ export default function VehiclesPage({ data, userId, busy, act, onToggle }: { da
   const openCharges = charges.filter((row) => !row.entry.paid)
   const paidCharges = charges.filter((row) => row.entry.paid).reverse()
   const reminders = vehicle ? remindersFor(vehicle, history) : []
-  const year = todayKey().slice(0, 4)
-  const spent = sumEntries([...transactions.filter((tx) => tx.status === 'paid' && tx.transaction_date.startsWith(year)), ...history.filter((item) => !item.transaction_id && item.cost && item.service_date.startsWith(year)).map((item) => ({ amount: Number(item.cost) }))])
-  async function copy(value: string) { try { await navigator.clipboard.writeText(value); setCopied(value); window.setTimeout(() => setCopied(''), 1800) } catch { setCopied('') } }
   const chargeRow = ({ entry, occurrence }: (typeof charges)[number]) => <EntryRow key={entry.key} entry={{ ...entry, title: entry.title.replace(` · ${vehicle.name}`, ''), detail: chargeKinds.find(([id]) => id === occurrence.tx.vehicle_charge)?.[1] ?? 'Despesa' }} busy={busy} onToggle={() => onToggle(occurrence)} />
 
+  const [urgent, ...others] = reminders
+  const openTotal = sumEntries(openCharges.map((row) => row.entry))
+  const visibleHistory = showAll ? history : history.slice(0, 4)
+
   return <div className="m-page vehicles-page">
-    <header className="m-heading"><h1>Veículos</h1>{vehicle && <button className="button button-outline" onClick={() => setDialog({ type: 'vehicle', vehicle: null })}><Plus size={16} /> Adicionar</button>}</header>
-    {!vehicle ? <EmptyState icon={Motorbike} title="Cadastre sua moto ou carro" text="Registre trocas de óleo, manutenções e o que você paga de IPVA, licenciamento e multas." action={<button className="button button-primary" onClick={() => setDialog({ type: 'vehicle', vehicle: null })}><Plus size={16} /> Adicionar veículo</button>} /> : <>
-      {data.vehicles.length > 1 && <div className="vehicle-tabs" role="group" aria-label="Escolher veículo">{data.vehicles.map((item) => <button key={item.id} aria-pressed={item.id === vehicle.id} onClick={() => { setSelectedId(item.id); setShowPaid(false) }}><VehicleIcon kind={item.kind} size={18} />{item.name}</button>)}</div>}
-      <div className="month-layout">
-        <div className="month-side">
-          <section className="m-summary vehicle-hero">
-            <div className="vehicle-hero-top"><span className="vehicle-badge"><VehicleIcon kind={vehicle.kind} size={22} /></span><div><h2>{vehicle.name}</h2><small>{[vehicle.kind === 'motorcycle' ? 'Moto' : 'Carro', vehicle.year, vehicle.plate].filter(Boolean).join(' · ')}</small></div><button className="icon-button" aria-label={`Editar ${vehicle.name}`} onClick={() => setDialog({ type: 'vehicle', vehicle })}><Pencil size={17} /></button></div>
-            <span>Quilometragem atual</span><div className="vehicle-km"><strong>{km(vehicle.current_km)}</strong><button className="hero-chip" onClick={() => setDialog({ type: 'km' })}>Atualizar</button></div>
-            <div className="m-summary-split"><div><small>Débitos em aberto</small><b>{currency(sumEntries(openCharges.map((row) => row.entry)))}</b></div><div><small>Pago em {year}</small><b>{currency(spent)}</b></div></div>
-          </section>
-          {reminders.length > 0 && <section className="m-section"><header><h2>Próximas manutenções</h2></header><div className="m-list">{reminders.map(({ item, state, text }) => <div className="m-row" key={item.id}><span className={`vehicle-dot vehicle-${state}`} /><span className="m-row-main"><strong>{item.title}</strong><small className={state === 'late' ? 'm-overdue' : ''}>{text}</small></span></div>)}</div></section>}
-        </div>
+    <header className="m-heading"><h1>Veículos</h1>{vehicle && <button className="icon-button" aria-label="Adicionar veículo" title="Adicionar veículo" onClick={() => setDialog({ type: 'vehicle', vehicle: null })}><Plus size={22} /></button>}</header>
+    {!vehicle ? <EmptyState icon={Motorbike} title="Sua garagem está vazia" text="Cadastre sua moto ou carro para acompanhar manutenções e débitos." action={<button className="button button-primary" onClick={() => setDialog({ type: 'vehicle', vehicle: null })}><Plus size={16} /> Adicionar veículo</button>} /> : <>
+      {data.vehicles.length > 1 && <div className="vehicle-tabs" role="group" aria-label="Escolher veículo">{data.vehicles.map((item) => <button key={item.id} aria-pressed={item.id === vehicle.id} onClick={() => { setSelectedId(item.id); setShowPaid(false); setShowAll(false) }}><VehicleIcon kind={item.kind} size={18} />{item.name}</button>)}</div>}
+      <div className="month-layout vehicle-layout">
+        <section className="vehicle-hero" aria-label={vehicle.name}>
+          <span className="vehicle-ghost" aria-hidden><VehicleIcon kind={vehicle.kind} size={230} /></span>
+          <header><div><h2>{vehicle.name}</h2>{(vehicle.plate || vehicle.year) && <p>{vehicle.plate && <span className="vehicle-plate">{vehicle.plate}</span>}{vehicle.year}</p>}</div><button className="icon-button" aria-label={`Editar ${vehicle.name}`} onClick={() => setDialog({ type: 'vehicle', vehicle })}><Pencil size={17} /></button></header>
+          <button className="vehicle-odometer" aria-label={`${km(vehicle.current_km)}. Atualizar quilometragem`} onClick={() => setDialog({ type: 'km' })}><strong>{kmInput(vehicle.current_km)}</strong><span>km</span><em>Atualizar</em></button>
+          {urgent ? <div className={`vehicle-next-up vehicle-${urgent.state}`}><Gauge left={urgent.left} late={urgent.state === 'late'} /><div><small>{urgent.state === 'late' ? 'Precisa fazer agora' : 'Próxima manutenção'}</small><strong>{urgent.item.title}</strong><span>{urgent.text}</span></div></div>
+            : <button className="vehicle-next-up vehicle-start" onClick={() => setDialog({ type: 'maintenance', item: null })}><span className="vehicle-start-icon"><Wrench size={20} /></span><div><strong>Registre a última troca de óleo</strong><span>O Finly mostra quanto falta para a próxima</span></div></button>}
+        </section>
         <div className="month-main">
-          <section className="m-section"><header><h2>Manutenções</h2><button className="button button-small-primary" onClick={() => setDialog({ type: 'maintenance', item: null })}><Plus size={15} /> Registrar</button></header>
-            {history.length ? <div className="m-list">{history.map((item) => <div className="m-row" key={item.id}><span className="vehicle-row-icon"><Wrench size={16} /></span><button className="m-row-open" aria-haspopup="dialog" onClick={() => setDetail(item)}><span className="m-row-main"><strong>{item.title}</strong><small>{shortDate(item.service_date)} · {km(item.odometer_km)}</small></span>{costOf(item) > 0 && <strong className="m-row-amount">{currency(costOf(item))}</strong>}</button></div>)}</div> : <p className="vehicle-empty">Registre a última troca de óleo para o Finly avisar quando chegar a próxima.</p>}
-          </section>
-          <section className="m-section"><header><h2>IPVA, multas e taxas</h2><button className="button button-small-primary" onClick={() => setDialog({ type: 'charge' })}><Plus size={15} /> Adicionar</button></header>
-            {openCharges.length > 0 && <div className="m-list">{openCharges.map(chargeRow)}</div>}
-            {!charges.length && <p className="vehicle-empty">O que você adicionar aqui também entra em Contas do mês.</p>}
-            {paidCharges.length > 0 && <button className="text-button" aria-expanded={showPaid} onClick={() => setShowPaid(!showPaid)}>{showPaid ? 'Ocultar pagos' : `Ver pagos (${paidCharges.length})`}</button>}
-            {showPaid && paidCharges.length > 0 && <div className="m-list">{paidCharges.map(chargeRow)}</div>}
-            <div className="vehicle-lookup"><Landmark size={19} /><div><strong>Consultar no site oficial</strong><p>O governo pede login gov.br, placa, Renavam e CPF. IPVA e licenciamento podem ficar no Detran ou na Fazenda do seu estado.</p>
-              <div className="vehicle-lookup-actions">{vehicle.plate && <button className="button button-outline" onClick={() => void copy(vehicle.plate!)}>{copied === vehicle.plate ? <Check size={14} /> : <Copy size={14} />} Placa</button>}{vehicle.renavam && <button className="button button-outline" onClick={() => void copy(vehicle.renavam!)}>{copied === vehicle.renavam ? <Check size={14} /> : <Copy size={14} />} Renavam</button>}<a className="button button-outline" href={OFFICIAL_LOOKUP} target="_blank" rel="noopener noreferrer">Abrir gov.br <ExternalLink size={14} /></a></div></div></div>
-          </section>
+          <Segmented label="Mostrar" value={tab} onChange={setTab} options={[['care', 'Manutenção'], ['bills', openCharges.length ? `Débitos (${openCharges.length})` : 'Débitos']]} />
+          {tab === 'care' ? <>
+            <button className="button button-primary vehicle-cta" onClick={() => setDialog({ type: 'maintenance', item: null })}><Plus size={17} /> Registrar manutenção</button>
+            {others.length > 0 && <section className="m-section"><header><h2>Depois</h2></header><div className="m-list">{others.map(({ item, state, text, left }) => <div className={`vehicle-later vehicle-${state}`} key={item.id}><span><strong>{item.title}</strong><small>{text}</small></span><span className="vehicle-bar"><i style={{ width: `${left}%` }} /></span></div>)}</div></section>}
+            {history.length > 0 && <section className="m-section"><header><h2>Histórico</h2></header><div className="m-list">{visibleHistory.map((item) => <div className="m-row" key={item.id}><button className="m-row-open" aria-haspopup="dialog" onClick={() => setDetail(item)}><span className="m-row-main"><strong>{item.title}</strong><small>{shortDate(item.service_date)} · {km(item.odometer_km)}</small></span>{costOf(item) > 0 && <strong className="m-row-amount">{currency(costOf(item))}</strong>}</button></div>)}</div>{history.length > 4 && <button className="text-button" aria-expanded={showAll} onClick={() => setShowAll(!showAll)}>{showAll ? 'Mostrar menos' : `Ver todas (${history.length})`}</button>}</section>}
+          </> : <>
+            <button className="button button-primary vehicle-cta" onClick={() => setDialog({ type: 'charge' })}><Plus size={17} /> Adicionar débito</button>
+            {openCharges.length > 0 ? <section className="m-section"><header><h2>Em aberto</h2><span>{currency(openTotal)}</span></header><div className="m-list">{openCharges.map(chargeRow)}</div></section> : <p className="vehicle-empty">Nenhum débito em aberto. IPVA, licenciamento, multas e seguro ficam aqui e em Contas do mês.</p>}
+            {paidCharges.length > 0 && <section className="m-section"><button className="text-button" aria-expanded={showPaid} onClick={() => setShowPaid(!showPaid)}>{showPaid ? 'Ocultar pagos' : `Ver pagos (${paidCharges.length})`}</button>{showPaid && <div className="m-list">{paidCharges.map(chargeRow)}</div>}</section>}
+          </>}
         </div>
       </div>
     </>}
@@ -116,7 +127,6 @@ function VehicleForm({ initial, busy, onSubmit, onCancel, onDelete }: { initial:
   const [kind, setKind] = useState<VehicleKind>(initial?.kind ?? 'motorcycle')
   const [name, setName] = useState(initial?.name ?? '')
   const [plate, setPlate] = useState(initial?.plate ?? '')
-  const [renavam, setRenavam] = useState(initial?.renavam ?? '')
   const [year, setYear] = useState(initial?.year ? String(initial.year) : '')
   const [odometer, setOdometer] = useState(kmInput(initial?.current_km))
   const [error, setError] = useState('')
@@ -124,16 +134,15 @@ function VehicleForm({ initial, busy, onSubmit, onCancel, onDelete }: { initial:
     event.preventDefault()
     if (!name.trim()) return setError('Informe um nome ou modelo.')
     if (plate && !/^[A-Z]{3}\d[A-Z0-9]\d{2}$/.test(plate)) return setError('Placa inválida. Use ABC1234 ou ABC1D23.')
-    if (renavam && !/^\d{9,11}$/.test(renavam)) return setError('O Renavam tem de 9 a 11 números.')
     if (year && (Number(year) < 1900 || Number(year) > new Date().getFullYear() + 1)) return setError('Confira o ano do veículo.')
     if (Number.isNaN(parseKm(odometer))) return setError('Informe a quilometragem atual.')
-    onSubmit({ kind, name: name.trim(), plate: plate || null, renavam: renavam || null, year: year ? Number(year) : null, current_km: parseKm(odometer) })
+    onSubmit({ kind, name: name.trim(), plate: plate || null, year: year ? Number(year) : null, current_km: parseKm(odometer) })
   }
   return <form className="form-stack modal-form" onSubmit={submit} noValidate>
     <div className="type-switch vehicle-switch" role="radiogroup" aria-label="Tipo de veículo">{([['motorcycle', 'Moto'], ['car', 'Carro']] as const).map(([id, label]) => <button key={id} type="button" role="radio" aria-checked={kind === id} className={kind === id ? 'type-selected' : ''} onClick={() => setKind(id)}><VehicleIcon kind={id} size={18} /> {label}</button>)}</div>
     <label>Nome ou modelo<input value={name} onChange={(event) => setName(event.target.value)} placeholder={kind === 'motorcycle' ? 'Ex.: Minha moto' : 'Ex.: Meu carro'} maxLength={60} /></label>
-    <div className="form-two"><label>Quilometragem atual<input inputMode="numeric" value={odometer} onChange={(event) => setOdometer(maskKm(event.target.value))} placeholder="Ex.: 12.500" /></label><label>Ano (opcional)<input inputMode="numeric" value={year} onChange={(event) => setYear(event.target.value.replace(/\D/g, '').slice(0, 4))} placeholder="Ex.: 2022" /></label></div>
-    <div className="form-two"><label>Placa (opcional)<input value={plate} onChange={(event) => setPlate(event.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 7))} placeholder="ABC1D23" autoCapitalize="characters" autoComplete="off" /></label><label>Renavam (opcional)<input inputMode="numeric" value={renavam} onChange={(event) => setRenavam(event.target.value.replace(/\D/g, '').slice(0, 11))} placeholder="Está no documento" autoComplete="off" /></label></div>
+    <label>Quilometragem atual<input inputMode="numeric" value={odometer} onChange={(event) => setOdometer(maskKm(event.target.value))} placeholder="Ex.: 12.500" /></label>
+    <div className="form-two"><label>Placa (opcional)<input value={plate} onChange={(event) => setPlate(event.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 7))} placeholder="ABC1D23" autoCapitalize="characters" autoComplete="off" /></label><label>Ano (opcional)<input inputMode="numeric" value={year} onChange={(event) => setYear(event.target.value.replace(/\D/g, '').slice(0, 4))} placeholder="Ex.: 2022" /></label></div>
     {error && <div className="form-error" role="alert">{error}</div>}
     {initial && <button type="button" className="text-button danger-text" onClick={onDelete}>Excluir este veículo</button>}
     <FormActions busy={busy} label="Salvar veículo" onCancel={onCancel} />
