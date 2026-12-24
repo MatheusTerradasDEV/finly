@@ -120,6 +120,24 @@ export async function markInstallmentsPaid(ids: string[]) {
   return finished
 }
 
+export type BillsToPay = { installmentIds: string[]; transactionIds: string[]; occurrences: { tx: Transaction; date: string }[] }
+/**
+ * Paga várias contas de uma vez: parcelas, avulsos e meses de recorrentes. Retorna as compras quitadas.
+ * Só mexe no que ainda está pendente, então repetir depois de uma falha no meio não paga nada em dobro.
+ */
+export async function payBills({ installmentIds, transactionIds, occurrences }: BillsToPay, userId: string) {
+  if (occurrences.length) {
+    const rows = occurrences.map(({ tx, date }) => ({ transaction_id: tx.id, user_id: userId, occurrence_date: date, amount: tx.amount }))
+    const { error } = await client().from('transaction_payments').upsert(rows, { onConflict: 'transaction_id,occurrence_date', ignoreDuplicates: true })
+    if (error) throw error
+  }
+  if (transactionIds.length) {
+    const { error } = await client().from('transactions').update({ status: 'paid' }).in('id', transactionIds).eq('status', 'pending')
+    if (error) throw error
+  }
+  return markInstallmentsPaid(installmentIds)
+}
+
 // Compras quitadas não são mais apagadas: elas permanecem no banco e aparecem no histórico.
 async function finishedPurchaseName(purchaseId: string): Promise<string | false> {
   const db = client()

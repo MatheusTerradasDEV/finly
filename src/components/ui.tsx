@@ -57,10 +57,10 @@ export function parseMoney(value: string) {
 }
 export const moneyInput = (value: number) => value ? value.toFixed(2).replace('.', ',') : ''
 
-export function ConfirmDialog({ title, text, confirmLabel = 'Excluir', onCancel, onConfirm }: { title: string; text: string; confirmLabel?: string; onCancel: () => void; onConfirm: () => void }) {
+export function ConfirmDialog({ title, text, confirmLabel = 'Excluir', tone = 'danger', onCancel, onConfirm }: { tone?: 'danger' | 'pay'; title: string; text: string; confirmLabel?: string; onCancel: () => void; onConfirm: () => void }) {
   useScrollLock()
   useEffect(() => { const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') { event.stopPropagation(); onCancel() } }; window.addEventListener('keydown', onKey, true); return () => window.removeEventListener('keydown', onKey, true) }, [onCancel])
-  return <div className="confirm-backdrop" onMouseDown={(event) => event.target === event.currentTarget && onCancel()}><div className="confirm-card" role="alertdialog" aria-modal="true" aria-label={title}><span className="confirm-icon"><Trash2 size={19} /></span><h3>{title}</h3><p>{text}</p><div className="modal-actions confirm-actions"><button className="button button-outline" onClick={onCancel} autoFocus>Cancelar</button><button className="button button-danger" onClick={onConfirm}>{confirmLabel}</button></div></div></div>
+  return <div className="confirm-backdrop" onMouseDown={(event) => event.target === event.currentTarget && onCancel()}><div className="confirm-card" role="alertdialog" aria-modal="true" aria-label={title}><span className={`confirm-icon ${tone === 'pay' ? 'confirm-pay' : ''}`}>{tone === 'pay' ? <Check size={21} /> : <Trash2 size={19} />}</span><h3>{title}</h3><p>{text}</p><div className="modal-actions confirm-actions"><button className="button button-outline" onClick={onCancel} autoFocus>Cancelar</button><button className={`button ${tone === 'pay' ? 'button-primary' : 'button-danger'}`} onClick={onConfirm}>{confirmLabel}</button></div></div></div>
 }
 
 export function EmptyState({ icon: Icon, title, text, action }: { icon: LucideIcon; title: string; text: string; action?: ReactNode }) { return <div className="empty-state"><div className="empty-state-icon"><Icon size={22} /></div><h3>{title}</h3><p>{text}</p>{action}</div> }

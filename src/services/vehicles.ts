@@ -9,6 +9,7 @@ function client() {
 export type VehicleInput = Pick<Vehicle, 'kind' | 'name' | 'plate' | 'year' | 'current_km'>
 export type MaintenanceInput = Pick<VehicleMaintenance, 'kind' | 'title' | 'service_date' | 'odometer_km' | 'cost' | 'next_km' | 'next_date' | 'notes'>
 export type ExpenseOption = 'none' | 'pending' | 'paid'
+export type RecurringChargeInput = { charge: VehicleCharge; description: string; amount: number; firstDue: string; until: string }
 export type ChargeInput = { charge: VehicleCharge; description: string; total: number; count: number; firstDue: string }
 
 export async function saveVehicle(input: VehicleInput, userId: string, id?: string) {
@@ -41,6 +42,15 @@ export async function updateMaintenance(id: string, input: MaintenanceInput) {
 
 export async function deleteMaintenance(id: string) {
   const { error } = await client().from('vehicle_maintenances').delete().eq('id', id)
+  if (error) throw error
+}
+
+/** Cobrança mensal com data para acabar (ex.: seguro). Cada mês é pago separadamente em Contas do mês. */
+export async function addRecurringCharge(vehicle: Vehicle, input: RecurringChargeInput, categoryId: string | null) {
+  const { error } = await client().from('transactions').insert({
+    user_id: vehicle.user_id, type: 'expense', description: `${input.description} · ${vehicle.name}`.slice(0, 160), amount: input.amount, transaction_date: input.firstDue, category_id: categoryId, status: 'pending',
+    recurring: true, recurrence_interval: 'monthly', recurrence_end_date: input.until, vehicle_id: vehicle.id, vehicle_charge: input.charge,
+  })
   if (error) throw error
 }
 

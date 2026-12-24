@@ -7,7 +7,7 @@ import {
 } from 'lucide-react'
 import { isSupabaseConfigured, supabase } from './lib/supabase'
 import { useFinance } from './hooks/useFinance'
-import { createPurchase, createTransaction, deleteCategory, deletePurchase, deletePurchases, deleteTransaction, endRecurrence, markInstallmentsPaid, payOccurrence, saveCategory, unpayOccurrence, setInstallmentStatus, setTransactionStatus, updateBalance, updatePurchase, updateTransaction, type PurchaseInput } from './services/finance'
+import { createPurchase, createTransaction, deleteCategory, deletePurchase, deletePurchases, deleteTransaction, endRecurrence, payBills, payOccurrence, saveCategory, unpayOccurrence, setInstallmentStatus, setTransactionStatus, updateBalance, updatePurchase, updateTransaction, type PurchaseInput } from './services/finance'
 import type { Category, Installment, Purchase, Recurrence, Transaction, TransactionKind, WorkspaceData } from './types'
 import { calculateProjection, currency, entryFromInstallment, entryFromOccurrence, formatDate, indexPayments, localDate, monthKey, monthLabel, monthOccurrences, monthSummary, occurrencesBetween, recurrenceLabel, sumEntries, todayKey, type MonthEntry, type Occurrence, type PaymentIndex } from './utils/finance'
 import { BottomSheet, ConfirmDialog, EmptyState, EntryRow, ModalFrame, moneyInput, parseMoney, Segmented, shortDate } from './components/ui'
@@ -145,6 +145,19 @@ export default function App() {
   }
   function openTransaction(kind: TransactionKind) { setEditingTransaction(null); setTransactionKind(kind); setModal('transaction') }
   function toggleInstallment(item: Installment) { void withAction(() => setInstallmentStatus(item), (finished) => item.status === 'paid' ? 'Parcela reaberta.' : `Parcela paga.${finished ? finishedMessage([finished as string]) : ''}`) }
+  function payMany(entries: MonthEntry[]) {
+    void withAction(async () => {
+      const recurring = entries.flatMap((entry) => entry.occurrence?.recurring ? [entry.occurrence] : [])
+      if (recurring.length && !data?.paymentsAvailable) throw new Error('Aplique a migration 20261118010000_recurring_payments.sql no Supabase para pagar contas recorrentes.')
+      try {
+        return await payBills({
+          installmentIds: entries.flatMap((entry) => entry.installment ? [entry.installment.id] : []),
+          transactionIds: entries.flatMap((entry) => entry.occurrence && !entry.occurrence.recurring ? [entry.occurrence.tx.id] : []),
+          occurrences: recurring.map(({ tx, date }) => ({ tx, date })),
+        }, user!.id)
+      } catch (error) { await finance.reload(); throw error } // mostra o que chegou a ser pago antes da falha
+    }, (finished) => `${entries.length} ${entries.length === 1 ? 'conta paga' : 'contas pagas'}.${finishedMessage(finished as string[])}`)
+  }
   const finishedMessage = (names: string[]) => names.length ? ` ${names.length === 1 ? 'Compra finalizada' : 'Compras finalizadas'} e ${names.length === 1 ? 'movida' : 'movidas'} para o histórico: ${names.join(', ')}.` : ''
 
   if (!isSupabaseConfigured) return <SetupScreen />
@@ -179,9 +192,9 @@ export default function App() {
           {finance.loading && !data ? <LoadingState /> : data && split ? <>
             {page === 'dashboard' && <Dashboard data={data} payments={payments} month={selectedMonth} setMonth={setSelectedMonth} openModal={openModal} openPage={setPage} />}
             {page === 'purchases' && <PurchasesPage data={split.active} finishedCount={split.finishedIds.size} openHistory={() => setPage('history')} openCreate={() => openModal('purchase')} onEdit={(purchase) => { setEditingPurchase(purchase); setModal('purchase') }} busy={busy} onToggle={toggleInstallment} onDelete={(id) => void withAction(() => deletePurchase(id), 'Compra excluída e parcelas removidas.')} />}
-            {page === 'vehicles' && <VehiclesPage data={data} userId={user!.id} busy={busy} act={withAction} onToggle={toggleOccurrence} />}
+            {page === 'vehicles' && <VehiclesPage data={data} payments={payments} onEdit={(tx) => { setEditingTransaction(tx); setTransactionKind(tx.type); setModal('transaction') }} userId={user!.id} busy={busy} act={withAction} onToggle={toggleOccurrence} />}
             {page === 'history' && <HistoryPage data={data} schedule={split.schedule} finishedIds={split.finishedIds} busy={busy} onReopen={(item) => void withAction(() => setInstallmentStatus(item), 'Parcela reaberta. A compra voltou para a lista de compras ativas.')} onDelete={(ids) => void withAction(() => deletePurchases(ids), ids.length === 1 ? 'Compra excluída definitivamente do histórico.' : `${ids.length} compras excluídas definitivamente do histórico.`)} />}
-            {page === 'month' && <MonthPage data={data} payments={payments} month={selectedMonth} setMonth={setSelectedMonth} busy={busy} openPurchases={() => setPage('purchases')} onToggleInstallment={toggleInstallment} onToggleOccurrence={toggleOccurrence} onMarkSelected={(ids) => void withAction(() => markInstallmentsPaid(ids), (finished) => `${ids.length} ${ids.length === 1 ? 'parcela marcada como paga' : 'parcelas marcadas como pagas'}.${finishedMessage(finished as string[])}`)} onEdit={(tx) => { setEditingTransaction(tx); setTransactionKind(tx.type); setModal('transaction') }} onDelete={(tx) => void withAction(() => deleteTransaction(tx.id), tx.recurring ? 'Série recorrente excluída.' : 'Lançamento excluído.')} onEndSeries={(tx, date) => void withAction(() => endRecurrence(tx, date), `"${tx.description}" não será mais cobrado a partir de ${monthLabel(new Date(`${date}T12:00:00`))}.`)} />}
+            {page === 'month' && <MonthPage data={data} payments={payments} month={selectedMonth} setMonth={setSelectedMonth} busy={busy} openPurchases={() => setPage('purchases')} onToggleInstallment={toggleInstallment} onToggleOccurrence={toggleOccurrence} onPayMany={payMany} onEdit={(tx) => { setEditingTransaction(tx); setTransactionKind(tx.type); setModal('transaction') }} onDelete={(tx) => void withAction(() => deleteTransaction(tx.id), tx.recurring ? 'Série recorrente excluída.' : 'Lançamento excluído.')} onEndSeries={(tx, date) => void withAction(() => endRecurrence(tx, date), `"${tx.description}" não será mais cobrado a partir de ${monthLabel(new Date(`${date}T12:00:00`))}.`)} />}
             {page === 'forecast' && <ForecastPage data={data} payments={payments} />}
             {page === 'assistant' && <AssistantPage />}
           </> : finance.error ? <EmptyState icon={CircleHelp} title="Não conseguimos carregar seu espaço" text="Confirme se a migration do banco foi aplicada e tente novamente." action={<button className="button button-primary" onClick={() => void finance.reload()}>Tentar novamente <ArrowRight size={15} /></button>} /> : <LoadingState />}
@@ -420,14 +433,15 @@ function HistoryPage({ data, schedule, finishedIds, busy, onReopen, onDelete }: 
 }
 
 /** Tudo o que vence no mês em um só lugar: parcelas, despesas e receitas. */
-function MonthPage({ data, payments, month, setMonth, busy, openPurchases, onToggleInstallment, onToggleOccurrence, onMarkSelected, onEdit, onDelete, onEndSeries }: { data: WorkspaceData; payments: PaymentIndex; month: Date; setMonth: (date: Date) => void; busy: boolean; openPurchases: () => void; onToggleInstallment: (item: Installment) => void; onToggleOccurrence: (item: Occurrence) => void; onMarkSelected: (ids: string[]) => void; onEdit: (tx: Transaction) => void; onDelete: (tx: Transaction) => void; onEndSeries: (tx: Transaction, date: string) => void }) {
+function MonthPage({ data, payments, month, setMonth, busy, openPurchases, onToggleInstallment, onToggleOccurrence, onPayMany, onEdit, onDelete, onEndSeries }: { data: WorkspaceData; payments: PaymentIndex; month: Date; setMonth: (date: Date) => void; busy: boolean; openPurchases: () => void; onToggleInstallment: (item: Installment) => void; onToggleOccurrence: (item: Occurrence) => void; onPayMany: (entries: MonthEntry[]) => void; onEdit: (tx: Transaction) => void; onDelete: (tx: Transaction) => void; onEndSeries: (tx: Transaction, date: string) => void }) {
   const [kind, setKind] = useState<'all' | MonthEntry['kind']>('all')
   const [searching, setSearching] = useState(false)
   const [search, setSearch] = useState('')
   const [detail, setDetail] = useState<MonthEntry | null>(null)
   const [removing, setRemoving] = useState<Occurrence | null>(null)
   const [selecting, setSelecting] = useState(false)
-  const [selectedIds, setSelectedIds] = useState<string[]>([])
+  const [selectedKeys, setSelectedKeys] = useState<string[]>([])
+  const [confirmPay, setConfirmPay] = useState<MonthEntry[] | null>(null)
   const summary = monthSummary(data.transactions, data.installments, month, payments)
   const now = new Date()
   const currentMonth = new Date(now.getFullYear(), now.getMonth(), 1, 12)
@@ -448,15 +462,16 @@ function MonthPage({ data, payments, month, setMonth, busy, openPurchases, onTog
   const toReceive = visible.filter((item) => item.kind === 'income' && !item.paid)
   const paid = visible.filter((item) => item.kind !== 'income' && item.paid)
   const received = visible.filter((item) => item.kind === 'income' && item.paid)
-  const selected = toPay.filter((item) => item.installment && selectedIds.includes(item.installment.id))
-  const stopSelecting = () => { setSelecting(false); setSelectedIds([]) }
+  const selected = toPay.filter((item) => selectedKeys.includes(item.key))
+  const stopSelecting = () => { setSelecting(false); setSelectedKeys([]) }
   const changeMonth = (date: Date) => { setMonth(date); stopSelecting() }
   const toggle = (item: MonthEntry) => item.installment ? onToggleInstallment(item.installment) : item.occurrence && onToggleOccurrence(item.occurrence)
   const progress = summary.bills.total > 0 ? (summary.bills.paid / summary.bills.total) * 100 : 0
-  const canSelect = kind === 'installment' && toPay.length > 1
 
-  const section = (title: string, rows: MonthEntry[], action?: ReactNode, note?: string) => rows.length > 0 && <section className="m-section" key={title}>
-    <header><h2>{title}</h2><span>{action}{currency(sumEntries(rows))}</span></header>{note && <p>{note}</p>}
+  const payAll = (rows: MonthEntry[], select = false) => rows.length > 1 && <div className="month-pay"><button className="button month-pay-all" disabled={busy} onClick={() => setConfirmPay(rows)}><Check size={17} /> Pagar todas ({rows.length})</button>{select && <button className="button button-outline" disabled={busy} onClick={() => setSelecting(true)}>Escolher</button>}</div>
+
+  const section = (title: string, rows: MonthEntry[], note?: string, actions?: ReactNode) => rows.length > 0 && <section className="m-section" key={title}>
+    <header><h2>{title}</h2><span>{currency(sumEntries(rows))}</span></header>{note && <p>{note}</p>}{actions}
     <div className="m-list">{rows.map((item) => <EntryRow key={item.key} entry={item} busy={busy} onToggle={() => toggle(item)} onOpen={() => setDetail(item)} />)}</div>
   </section>
 
@@ -475,18 +490,19 @@ function MonthPage({ data, payments, month, setMonth, busy, openPurchases, onTog
       </div>
       <div className="month-main">
         <Segmented label="Mostrar" value={kind} onChange={(value) => { setKind(value); stopSelecting() }} options={[['all', 'Tudo'], ['installment', 'Parcelas'], ['expense', 'Despesas'], ['income', 'Receitas']]} />
-        {section('Atrasadas de outros meses', late.filter(matches), undefined, 'Não entram no total deste mês.')}
+        {section('Atrasadas de outros meses', late.filter(matches), 'Não entram no total deste mês.', payAll(late.filter(matches)))}
         {selecting ? <section className="m-section"><header><h2>A pagar</h2><button className="text-button" onClick={stopSelecting}>Cancelar</button></header><div className="m-list">
-          <label className="m-row m-row-all"><input type="checkbox" checked={selected.length === toPay.length} onChange={(event) => setSelectedIds(event.target.checked ? toPay.map((item) => item.installment!.id) : [])} /><strong>Selecionar todas</strong></label>
-          {toPay.map((item) => <label className="m-row" key={item.key}><input type="checkbox" checked={selectedIds.includes(item.installment!.id)} onChange={(event) => setSelectedIds((ids) => event.target.checked ? [...ids, item.installment!.id] : ids.filter((id) => id !== item.installment!.id))} /><span className="m-row-main"><strong>{item.title}</strong><small>{shortDate(item.date)} · {item.detail}</small></span><strong className="m-row-amount">{currency(item.amount)}</strong></label>)}
-        </div></section> : section('A pagar', toPay, canSelect ? <button className="text-button" onClick={() => setSelecting(true)}>Selecionar</button> : undefined)}
+          <label className="m-row m-row-all"><input type="checkbox" checked={selected.length === toPay.length} onChange={(event) => setSelectedKeys(event.target.checked ? toPay.map((item) => item.key) : [])} /><strong>Selecionar todas</strong></label>
+          {toPay.map((item) => <label className="m-row" key={item.key}><input type="checkbox" checked={selectedKeys.includes(item.key)} onChange={(event) => setSelectedKeys((keys) => event.target.checked ? [...keys, item.key] : keys.filter((key) => key !== item.key))} /><span className="m-row-main"><strong>{item.title}</strong><small>{shortDate(item.date)} · {item.detail}</small></span><strong className="m-row-amount">{currency(item.amount)}</strong></label>)}
+        </div></section> : section('A pagar', toPay, undefined, payAll(toPay, true))}
         {section('A receber', toReceive)}
         {section('Pagas', paid)}
         {section('Recebidas', received)}
-        {selected.length > 0 && <div className="m-paybar"><button className="button button-primary" disabled={busy} onClick={() => { onMarkSelected(selected.map((item) => item.installment!.id)); stopSelecting() }}><Check size={17} /> Pagar {selected.length} · {currency(sumEntries(selected))}</button></div>}
+        {selected.length > 0 && <div className="m-paybar"><button className="button button-primary" disabled={busy} onClick={() => { onPayMany(selected); stopSelecting() }}><Check size={17} /> Pagar {selected.length} · {currency(sumEntries(selected))}</button></div>}
         {!visible.length && !late.filter(matches).length && <EmptyState icon={Receipt} title="Nada por aqui neste mês" text="Troque o mês ou o filtro, ou adicione uma conta nova." />}
       </div>
     </div>}
+    {confirmPay && <ConfirmDialog tone="pay" title={`Pagar ${confirmPay.length} contas?`} text={`${currency(sumEntries(confirmPay))} serão descontados do seu saldo. Dá para desfazer cada uma depois.`} confirmLabel="Pagar todas" onCancel={() => setConfirmPay(null)} onConfirm={() => { onPayMany(confirmPay); setConfirmPay(null) }} />}
     {detail && <BottomSheet title={detail.title} onClose={() => setDetail(null)}>
       <div className="m-detail-value"><strong className={detail.kind === 'income' ? 'amount-income' : ''}>{currency(detail.amount)}</strong><span className={`status-badge ${detail.paid ? 'status-paid' : detail.overdue ? 'status-overdue' : 'status-pending'}`}><i />{detail.paid ? detail.kind === 'income' ? 'Recebida' : 'Paga' : detail.overdue ? 'Vencida' : detail.kind === 'income' ? 'A receber' : 'A pagar'}</span></div>
       <dl className="m-detail"><div><dt>{detail.kind === 'income' ? 'Data' : 'Vencimento'}</dt><dd>{formatDate(detail.date)}</dd></div>

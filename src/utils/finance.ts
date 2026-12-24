@@ -17,7 +17,7 @@ export function monthRange(date: Date) {
   return { start, end, key: monthKey(date) }
 }
 
-function addMonthsClamped(date: Date, months: number) {
+export function addMonthsClamped(date: Date, months: number) {
   const target = new Date(date.getFullYear(), date.getMonth() + months, 1, 12)
   target.setDate(Math.min(date.getDate(), new Date(target.getFullYear(), target.getMonth() + 1, 0).getDate()))
   return target

@@ -1,8 +1,9 @@
 import { useState, type FormEvent } from 'react'
-import { ArrowRight, Car, Motorbike, Pencil, Plus, Trash2, Wrench } from 'lucide-react'
-import { addCharge, addMaintenance, deleteMaintenance, deleteVehicle, saveVehicle, updateMaintenance, updateVehicleKm, type ChargeInput, type ExpenseOption, type MaintenanceInput, type VehicleInput } from '../services/vehicles'
+import { ArrowRight, Car, ChevronDown, Motorbike, Pencil, Plus, Trash2, Wrench } from 'lucide-react'
+import { deleteTransaction } from '../services/finance'
+import { addCharge, addMaintenance, addRecurringCharge, deleteMaintenance, deleteVehicle, saveVehicle, updateMaintenance, updateVehicleKm, type ChargeInput, type ExpenseOption, type MaintenanceInput, type RecurringChargeInput, type VehicleInput } from '../services/vehicles'
 import type { MaintenanceKind, Transaction, Vehicle, VehicleCharge, VehicleKind, VehicleMaintenance, WorkspaceData } from '../types'
-import { currency, entryFromOccurrence, formatDate, localDate, sumEntries, todayKey, type Occurrence } from '../utils/finance'
+import { addMonthsClamped, currency, entryFromOccurrence, formatDate, localDate, occurrencesBetween, sumEntries, todayKey, type Occurrence, type PaymentIndex } from '../utils/finance'
 import { BottomSheet, ConfirmDialog, EmptyState, EntryRow, ModalFrame, moneyInput, parseMoney, Segmented, shortDate } from './ui'
 
 const SOON_KM = 500
@@ -50,7 +51,7 @@ function Gauge({ left, late }: { left: number; late: boolean }) {
 type Dialog = { type: 'vehicle'; vehicle: Vehicle | null } | { type: 'km' } | { type: 'charge' } | { type: 'maintenance'; item: VehicleMaintenance | null } | null
 type Act = (action: () => Promise<unknown>, message: string) => Promise<boolean>
 
-export default function VehiclesPage({ data, userId, busy, act, onToggle }: { data: WorkspaceData; userId: string; busy: boolean; act: Act; onToggle: (item: Occurrence) => void }) {
+export default function VehiclesPage({ data, payments, userId, busy, act, onToggle, onEdit }: { data: WorkspaceData; payments: PaymentIndex; onEdit: (tx: Transaction) => void; userId: string; busy: boolean; act: Act; onToggle: (item: Occurrence) => void }) {
   const [selectedId, setSelectedId] = useState('')
   const [dialog, setDialog] = useState<Dialog>(null)
   const [detail, setDetail] = useState<VehicleMaintenance | null>(null)
@@ -58,6 +59,8 @@ export default function VehiclesPage({ data, userId, busy, act, onToggle }: { da
   const [tab, setTab] = useState<'care' | 'bills'>('care')
   const [showAll, setShowAll] = useState(false)
   const [showPaid, setShowPaid] = useState(false)
+  const [openSeries, setOpenSeries] = useState('')
+  const [removingSeries, setRemovingSeries] = useState<Transaction | null>(null)
   const vehicle = data.vehicles.find((item) => item.id === selectedId) ?? data.vehicles[0]
   const transport = data.categories.find((item) => item.name.toLowerCase() === 'transporte')?.id ?? null
   const close = () => setDialog(null)
@@ -76,6 +79,17 @@ export default function VehiclesPage({ data, userId, busy, act, onToggle }: { da
   const chargeRow = ({ entry, occurrence }: (typeof charges)[number]) => <EntryRow key={entry.key} entry={{ ...entry, title: entry.title.replace(` · ${vehicle.name}`, ''), detail: chargeKinds.find(([id]) => id === occurrence.tx.vehicle_charge)?.[1] ?? 'Despesa' }} busy={busy} onToggle={() => onToggle(occurrence)} />
 
   const [urgent, ...others] = reminders
+  const cleanTitle = (title: string) => title.replace(` · ${vehicle.name}`, '')
+  // Cobranças mensais com fim: mostra a série inteira. Sem data final, olha só até o fim do mês que vem.
+  const now = new Date()
+  const series = transactions.filter((tx) => tx.recurring && tx.vehicle_charge !== 'maintenance').map((tx) => {
+    const until = tx.recurrence_end_date ? new Date(`${tx.recurrence_end_date}T12:00:00`) : new Date(now.getFullYear(), now.getMonth() + 2, 0, 12)
+    const items = occurrencesBetween([tx], payments, new Date(`${tx.transaction_date}T12:00:00`), until)
+    const paid = items.filter((item) => item.status === 'paid').length
+    return { tx, items, paid, next: items.find((item) => item.status === 'pending'), rest: sumEntries(items.filter((item) => item.status === 'pending')) }
+  }).sort((a, b) => Number(!a.next) - Number(!b.next) || (a.next?.date ?? '').localeCompare(b.next?.date ?? ''))
+  const activeSeries = series.filter((row) => row.next).length
+  const openCount = openCharges.length + activeSeries
   const openTotal = sumEntries(openCharges.map((row) => row.entry))
   const visibleHistory = showAll ? history : history.slice(0, 4)
 
@@ -92,14 +106,23 @@ export default function VehiclesPage({ data, userId, busy, act, onToggle }: { da
             : <button className="vehicle-next-up vehicle-start" onClick={() => setDialog({ type: 'maintenance', item: null })}><span className="vehicle-start-icon"><Wrench size={20} /></span><div><strong>Registre a última troca de óleo</strong><span>O Finly mostra quanto falta para a próxima</span></div></button>}
         </section>
         <div className="month-main">
-          <Segmented label="Mostrar" value={tab} onChange={setTab} options={[['care', 'Manutenção'], ['bills', openCharges.length ? `Débitos (${openCharges.length})` : 'Débitos']]} />
+          <Segmented label="Mostrar" value={tab} onChange={setTab} options={[['care', 'Manutenção'], ['bills', openCount ? `Débitos (${openCount})` : 'Débitos']]} />
           {tab === 'care' ? <>
             <button className="button button-primary vehicle-cta" onClick={() => setDialog({ type: 'maintenance', item: null })}><Plus size={17} /> Registrar manutenção</button>
             {others.length > 0 && <section className="m-section"><header><h2>Depois</h2></header><div className="m-list">{others.map(({ item, state, text, left }) => <div className={`vehicle-later vehicle-${state}`} key={item.id}><span><strong>{item.title}</strong><small>{text}</small></span><span className="vehicle-bar"><i style={{ width: `${left}%` }} /></span></div>)}</div></section>}
             {history.length > 0 && <section className="m-section"><header><h2>Histórico</h2></header><div className="m-list">{visibleHistory.map((item) => <div className="m-row" key={item.id}><button className="m-row-open" aria-haspopup="dialog" onClick={() => setDetail(item)}><span className="m-row-main"><strong>{item.title}</strong><small>{shortDate(item.service_date)} · {km(item.odometer_km)}</small></span>{costOf(item) > 0 && <strong className="m-row-amount">{currency(costOf(item))}</strong>}</button></div>)}</div>{history.length > 4 && <button className="text-button" aria-expanded={showAll} onClick={() => setShowAll(!showAll)}>{showAll ? 'Mostrar menos' : `Ver todas (${history.length})`}</button>}</section>}
           </> : <>
             <button className="button button-primary vehicle-cta" onClick={() => setDialog({ type: 'charge' })}><Plus size={17} /> Adicionar débito</button>
-            {openCharges.length > 0 ? <section className="m-section"><header><h2>Em aberto</h2><span>{currency(openTotal)}</span></header><div className="m-list">{openCharges.map(chargeRow)}</div></section> : <p className="vehicle-empty">Nenhum débito em aberto. IPVA, licenciamento, multas e seguro ficam aqui e em Contas do mês.</p>}
+            {series.length > 0 && <section className="m-section"><header><h2>Todo mês</h2></header>{series.map(({ tx, items, paid, next, rest }) => { const open = openSeries === tx.id; return <div className="m-list" key={tx.id}>
+              <button className="m-purchase" aria-expanded={open} onClick={() => setOpenSeries(open ? '' : tx.id)}>
+                <span className="m-purchase-top"><strong>{cleanTitle(tx.description)}</strong><span className="vehicle-series-value">{currency(Number(tx.amount))}<small>/mês</small><ChevronDown size={18} className={open ? 'chevron-open' : ''} /></span></span>
+                {tx.recurrence_end_date && <span className="bar"><span style={{ width: `${items.length ? (paid / items.length) * 100 : 0}%` }} /></span>}
+                <span className="m-purchase-foot"><small>{tx.recurrence_end_date ? `${paid} de ${items.length} pagas` : 'Sem data para acabar'}</small>{tx.recurrence_end_date && <small>{next ? `Até ${formatDate(tx.recurrence_end_date)} · falta ${currency(rest)}` : 'Tudo pago'}</small>}</span>
+              </button>
+              {(open ? items : next ? [next] : []).map((item) => <EntryRow key={item.key} entry={{ ...entryFromOccurrence(item), title: tx.recurrence_end_date ? `Mensalidade ${items.indexOf(item) + 1} de ${items.length}` : 'Próxima mensalidade', detail: '' }} busy={busy} onToggle={() => onToggle(item)} />)}
+              {open && <div className="vehicle-series-actions"><button className="button button-outline" onClick={() => onEdit(tx)}><Pencil size={15} /> Editar</button><button className="button button-danger-outline" onClick={() => setRemovingSeries(tx)}><Trash2 size={15} /> Excluir</button></div>}
+            </div> })}</section>}
+            {openCharges.length > 0 ? <section className="m-section"><header><h2>Em aberto</h2><span>{currency(openTotal)}</span></header><div className="m-list">{openCharges.map(chargeRow)}</div></section> : activeSeries === 0 && <p className="vehicle-empty">Nenhum débito em aberto. IPVA, licenciamento, multas e seguro ficam aqui e em Contas do mês.</p>}
             {paidCharges.length > 0 && <section className="m-section"><button className="text-button" aria-expanded={showPaid} onClick={() => setShowPaid(!showPaid)}>{showPaid ? 'Ocultar pagos' : `Ver pagos (${paidCharges.length})`}</button>{showPaid && <div className="m-list">{paidCharges.map(chargeRow)}</div>}</section>}
           </>}
         </div>
@@ -108,8 +131,9 @@ export default function VehiclesPage({ data, userId, busy, act, onToggle }: { da
 
     {dialog?.type === 'vehicle' && <ModalFrame title={dialog.vehicle ? 'Editar veículo' : 'Novo veículo'} onClose={close}><VehicleForm initial={dialog.vehicle} busy={busy} onCancel={close} onDelete={() => { close(); setConfirm('vehicle') }} onSubmit={(input) => void run(() => saveVehicle(input, userId, dialog.vehicle?.id), dialog.vehicle ? 'Veículo atualizado.' : 'Veículo cadastrado.')} /></ModalFrame>}
     {vehicle && dialog?.type === 'km' && <ModalFrame title="Atualizar quilometragem" onClose={close}><KmForm current={vehicle.current_km} busy={busy} onCancel={close} onSubmit={(value) => void run(() => updateVehicleKm(vehicle.id, value), 'Quilometragem atualizada.')} /></ModalFrame>}
-    {vehicle && dialog?.type === 'charge' && <ModalFrame title="Novo débito do veículo" onClose={close}><ChargeForm busy={busy} onCancel={close} onSubmit={(input) => void run(() => addCharge(vehicle.id, input, transport), 'Débito adicionado também em Contas do mês.')} /></ModalFrame>}
+    {vehicle && dialog?.type === 'charge' && <ModalFrame title="Novo débito do veículo" onClose={close}><ChargeForm busy={busy} onCancel={close} onSubmitRecurring={(input) => void run(() => addRecurringCharge(vehicle, input, transport), 'Cobrança mensal criada. Ela aparece em Contas do mês até o fim.')} onSubmit={(input) => void run(() => addCharge(vehicle.id, input, transport), 'Débito adicionado também em Contas do mês.')} /></ModalFrame>}
     {vehicle && dialog?.type === 'maintenance' && <ModalFrame title={dialog.item ? 'Editar manutenção' : 'Registrar manutenção'} onClose={close}><MaintenanceForm vehicle={vehicle} history={history} initial={dialog.item} busy={busy} onCancel={close} onSubmit={(input, expense) => void run(() => dialog.item ? updateMaintenance(dialog.item.id, input) : addMaintenance(vehicle.id, input, expense, transport), dialog.item ? 'Manutenção atualizada.' : 'Manutenção registrada.')} /></ModalFrame>}
+    {removingSeries && <ConfirmDialog title="Excluir esta cobrança?" text="Todos os meses e o registro do que já foi pago serão apagados. Para só parar antes, use Editar e mude a data final." confirmLabel="Excluir tudo" onCancel={() => setRemovingSeries(null)} onConfirm={() => { const id = removingSeries.id; setRemovingSeries(null); void act(() => deleteTransaction(id), 'Cobrança mensal excluída.') }} />}
     {detail && <BottomSheet title={detail.title} onClose={() => setDetail(null)}>
       <dl className="m-detail"><div><dt>Data</dt><dd>{formatDate(detail.service_date)}</dd></div><div><dt>Quilometragem</dt><dd>{km(detail.odometer_km)}</dd></div>{costOf(detail) > 0 && <div><dt>Valor</dt><dd>{currency(costOf(detail))}</dd></div>}{detail.next_km != null && <div><dt>Próxima com</dt><dd>{km(detail.next_km)}</dd></div>}{detail.next_date && <div><dt>Próxima até</dt><dd>{formatDate(detail.next_date)}</dd></div>}{detail.notes && <div><dt>Observação</dt><dd>{detail.notes}</dd></div>}</dl>
       <div className="m-detail-actions vehicle-detail-actions"><button className="button button-outline" onClick={() => { setDialog({ type: 'maintenance', item: detail }); setDetail(null) }}><Pencil size={15} /> Editar</button><button className="button button-danger-outline" onClick={() => { setConfirm(detail); setDetail(null) }}><Trash2 size={15} /> Excluir</button></div>
@@ -159,28 +183,57 @@ function KmForm({ current, busy, onSubmit, onCancel }: { current: number; busy: 
   </form>
 }
 
-function ChargeForm({ busy, onSubmit, onCancel }: { busy: boolean; onSubmit: (input: ChargeInput) => void; onCancel: () => void }) {
+const MAX_TIMES = 120
+/** Vencimento número `times` de uma cobrança mensal. */
+const dueAfter = (first: string, times: number) => localDate(addMonthsClamped(new Date(`${first}T12:00:00`), times - 1))
+function timesUntil(first: string, until: string) {
+  let times = 0
+  while (times < MAX_TIMES && dueAfter(first, times + 1) <= until) times++
+  return times
+}
+
+type ChargeMode = 'once' | 'split' | 'monthly'
+function ChargeForm({ busy, onSubmit, onSubmitRecurring, onCancel }: { busy: boolean; onSubmit: (input: ChargeInput) => void; onSubmitRecurring: (input: RecurringChargeInput) => void; onCancel: () => void }) {
+  const today = localDate(new Date())
   const [charge, setCharge] = useState<VehicleCharge>('ipva')
+  const [mode, setMode] = useState<ChargeMode>('once')
   const [description, setDescription] = useState('')
   const [amount, setAmount] = useState('')
-  const [count, setCount] = useState('1')
-  const [date, setDate] = useState(localDate(new Date()))
+  const [count, setCount] = useState('3')
+  const [date, setDate] = useState(today)
+  const [times, setTimes] = useState('12')
+  const [until, setUntil] = useState(() => dueAfter(today, 12))
   const [error, setError] = useState('')
   const label = chargeKinds.find(([id]) => id === charge)![1]
   const value = parseMoney(amount)
-  const parts = Math.min(24, Math.max(1, parseInt(count, 10) || 1))
+  const parts = mode === 'split' ? Math.min(24, Math.max(2, parseInt(count, 10) || 2)) : 1
+  const monthly = mode === 'monthly' && date && until ? timesUntil(date, until) : 0
+  // "Quantas vezes" e "até quando" são o mesmo dado: mexer em um atualiza o outro.
+  function changeTimes(next: string) { setError(''); setTimes(next); const total = parseInt(next, 10); if (date && total >= 1 && total <= MAX_TIMES) setUntil(dueAfter(date, total)) }
+  function changeUntil(next: string) { setError(''); setUntil(next); if (date && next) setTimes(String(timesUntil(date, next))) }
+  function changeDate(next: string) { setError(''); setDate(next); const total = parseInt(times, 10); if (next && total >= 1 && total <= MAX_TIMES) setUntil(dueAfter(next, total)) }
   function submit(event: FormEvent) {
     event.preventDefault()
-    if (!Number.isFinite(value) || value <= 0) return setError('Informe o valor total (ex.: 350,00).')
+    if (!Number.isFinite(value) || value <= 0) return setError('Informe o valor (ex.: 350,00).')
     if (!date) return setError('Informe o vencimento.')
+    const rounded = Math.round(value * 100) / 100
+    const name = description.trim() || (charge === 'ipva' || charge === 'licensing' ? `${label} ${date.slice(0, 4)}` : label)
+    if (mode === 'monthly') {
+      if (!until || until < date) return setError('A data final precisa ser igual ou depois do primeiro vencimento.')
+      return onSubmitRecurring({ charge, description: name, amount: rounded, firstDue: date, until })
+    }
     if (Math.round(value * 100) < parts) return setError('O valor é baixo demais para esse número de parcelas.')
-    onSubmit({ charge, description: description.trim() || (charge === 'ipva' || charge === 'licensing' ? `${label} ${date.slice(0, 4)}` : label), total: Math.round(value * 100) / 100, count: parts, firstDue: date })
+    onSubmit({ charge, description: name, total: rounded, count: parts, firstDue: date })
   }
   return <form className="form-stack modal-form" onSubmit={submit} noValidate>
-    <div className="form-two"><label>O que é?<select value={charge} onChange={(event) => setCharge(event.target.value as VehicleCharge)}>{chargeKinds.map(([id, text]) => <option key={id} value={id}>{text}</option>)}</select></label><label>Descrição (opcional)<input value={description} onChange={(event) => setDescription(event.target.value)} maxLength={90} placeholder={label} /></label></div>
-    <label>Valor total<span className="money-input"><span>R$</span><input inputMode="decimal" value={amount} onChange={(event) => { setError(''); setAmount(event.target.value.replace(/[^\d.,]/g, '')) }} placeholder="0,00" /></span></label>
-    <div className="form-two"><label>Parcelas<input type="number" min="1" max="24" value={count} onChange={(event) => setCount(event.target.value)} onBlur={() => setCount(String(parts))} /></label><label>{parts > 1 ? 'Primeiro vencimento' : 'Vencimento'}<input type="date" value={date} onChange={(event) => setDate(event.target.value)} /></label></div>
-    {parts > 1 && value > 0 && <div className="form-hint">{parts} parcelas mensais de cerca de {currency(value / parts)}.</div>}
+    <div className="form-two"><label>O que é?<select value={charge} onChange={(event) => { const next = event.target.value as VehicleCharge; setCharge(next); if (next === 'insurance') setMode('monthly') }}>{chargeKinds.map(([id, text]) => <option key={id} value={id}>{text}</option>)}</select></label><label>Descrição (opcional)<input value={description} onChange={(event) => setDescription(event.target.value)} maxLength={90} placeholder={label} /></label></div>
+    <div className="type-switch vehicle-switch vehicle-mode" role="radiogroup" aria-label="Como você paga">{([['once', 'À vista'], ['split', 'Parcelado'], ['monthly', 'Todo mês']] as const).map(([id, text]) => <button key={id} type="button" role="radio" aria-checked={mode === id} className={mode === id ? 'type-selected' : ''} onClick={() => { setError(''); setMode(id) }}>{text}</button>)}</div>
+    <label>{mode === 'monthly' ? 'Valor por mês' : 'Valor total'}<span className="money-input"><span>R$</span><input inputMode="decimal" value={amount} onChange={(event) => { setError(''); setAmount(event.target.value.replace(/[^\d.,]/g, '')) }} placeholder="0,00" /></span></label>
+    {mode === 'split' ? <div className="form-two"><label>Parcelas<input type="number" min="2" max="24" value={count} onChange={(event) => setCount(event.target.value)} onBlur={() => setCount(String(parts))} /></label><label>Primeiro vencimento<input type="date" value={date} onChange={(event) => changeDate(event.target.value)} /></label></div>
+      : <label>{mode === 'monthly' ? 'Próximo vencimento' : 'Vencimento'}<input type="date" value={date} onChange={(event) => changeDate(event.target.value)} /></label>}
+    {mode === 'monthly' && <div className="form-two"><label>Até quando<input type="date" min={date} value={until} onChange={(event) => changeUntil(event.target.value)} /></label><label>Quantas vezes<input type="number" min="1" max={MAX_TIMES} value={times} onChange={(event) => changeTimes(event.target.value)} onBlur={() => setTimes(String(monthly))} /></label></div>}
+    {mode === 'split' && value > 0 && <div className="vehicle-preview"><strong>{parts}x de cerca de {currency(value / parts)}</strong></div>}
+    {mode === 'monthly' && monthly > 0 && <div className="vehicle-preview"><strong>{monthly} {monthly === 1 ? 'cobrança' : 'cobranças'}{value > 0 ? ` de ${currency(value)}` : ''}</strong><span>{value > 0 ? `Total ${currency(value * monthly)} · ` : ''}última em {formatDate(dueAfter(date, monthly))}</span></div>}
     {error && <div className="form-error" role="alert">{error}</div>}
     <FormActions busy={busy} label="Adicionar" onCancel={onCancel} />
   </form>
