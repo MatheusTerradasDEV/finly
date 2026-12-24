@@ -10,3 +10,7 @@ dist/
 
 # Dados financeiros pessoais: nunca versionar
 supabase/seed_*.sql
+
+# App Android: projeto gerado no build e chave de assinatura (nunca versionar)
+android/
+.android-key/

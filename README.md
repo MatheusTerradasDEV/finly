@@ -26,3 +26,9 @@ Aplicação de finanças pessoais feita com React, TypeScript, Vite, Tailwind CS
 O cálculo de projeção parte do saldo atual cadastrado e soma somente movimentações ainda pendentes. Ao marcar um lançamento como pago ou reabri-lo, o saldo atual é ajustado pelo banco.
 
 O assistente envia sua pergunta e os registros financeiros necessários à OpenAI somente após consentimento explícito no app. Ele consulta os dados do usuário pelo cliente Supabase com RLS e mantém a chave de IA no servidor. Veja [SUPABASE_SETUP.md](SUPABASE_SETUP.md) para publicar a função.
+
+## App Android
+
+O workflow **App Android** gera um `Finly.apk` assinado a cada mudança no app enviada à branch `main` e publica em **Releases**. Requer Android 8 ou superior. Guarde uma cópia da pasta local `.android-key`: sem essa chave, novas versões não instalam por cima da antiga.
+
+O workflow **Manter Supabase ativo** consulta o banco duas vezes por dia para evitar a pausa por inatividade do plano gratuito.

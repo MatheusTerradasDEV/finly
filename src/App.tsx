@@ -5,6 +5,8 @@ import {
   House, LogOut, MoreHorizontal, Pencil, Plus, Receipt, Repeat, RotateCcw, Search, Settings2, ShieldCheck, ShoppingBag, Sparkles,
   Trash2, TrendingDown, TrendingUp, Wallet, X, type LucideIcon,
 } from 'lucide-react'
+import { Capacitor } from '@capacitor/core'
+import { App as NativeApp } from '@capacitor/app'
 import { isSupabaseConfigured, supabase } from './lib/supabase'
 import { useFinance } from './hooks/useFinance'
 import { createPurchase, createTransaction, deleteCategory, deletePurchase, deletePurchases, deleteTransaction, endRecurrence, payBills, payOccurrence, saveCategory, unpayOccurrence, setInstallmentStatus, setTransactionStatus, updateBalance, updatePurchase, updateTransaction, type PurchaseInput } from './services/finance'
@@ -106,6 +108,17 @@ export default function App() {
 
   // Cada página começa do topo, em vez de herdar a rolagem da anterior.
   useEffect(() => { window.scrollTo(0, 0) }, [page])
+
+  // Botão "voltar" do Android: fecha a janela aberta, depois volta ao início e só então sai do app.
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return
+    const listener = NativeApp.addListener('backButton', () => {
+      if (document.querySelector('[role="dialog"], [role="alertdialog"]')) window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+      else if (page !== 'dashboard') setPage('dashboard')
+      else void NativeApp.exitApp()
+    })
+    return () => { void listener.then((handle) => handle.remove()) }
+  }, [page])
 
   const user = session?.user
   const finance = useFinance(user?.id ?? '')
@@ -439,6 +452,7 @@ function MonthPage({ data, payments, month, setMonth, busy, openPurchases, onTog
   const [search, setSearch] = useState('')
   const [detail, setDetail] = useState<MonthEntry | null>(null)
   const [removing, setRemoving] = useState<Occurrence | null>(null)
+  useEffect(() => { const onKey = (event: KeyboardEvent) => event.key === 'Escape' && setRemoving(null); window.addEventListener('keydown', onKey); return () => window.removeEventListener('keydown', onKey) }, [])
   const [selecting, setSelecting] = useState(false)
   const [selectedKeys, setSelectedKeys] = useState<string[]>([])
   const [confirmPay, setConfirmPay] = useState<MonthEntry[] | null>(null)

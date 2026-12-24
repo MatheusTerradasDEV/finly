@@ -1,0 +1,101 @@
+name: App Android
+
+on:
+  push:
+    branches: [main]
+    paths: [src/**, index.html, package-lock.json, capacitor.config.json, mobile/**, scripts/prepare-android.mjs, .github/workflows/android.yml]
+  workflow_dispatch:
+    inputs:
+      emulator:
+        description: Abrir o app em um emulador e guardar uma captura de tela
+        type: boolean
+        default: false
+
+concurrency:
+  group: android
+  cancel-in-progress: false
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: npm ci
+      - name: Compilar o site
+        run: |
+          test -n "$VITE_SUPABASE_URL" && test -n "$VITE_SUPABASE_PUBLISHABLE_KEY"
+          npm run build
+        env:
+          VITE_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          VITE_SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
+      - name: Gerar o projeto Android
+        run: |
+          npx cap add android
+          node scripts/prepare-android.mjs
+        env:
+          BUILD_NUMBER: ${{ github.run_number }}
+      - name: Gerar o APK assinado
+        run: |
+          echo "$KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_FILE"
+          cd android && chmod +x gradlew && ./gradlew assembleRelease --no-daemon
+          cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/Finly.apk"
+          rm -f "$KEYSTORE_FILE"
+          "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner" verify --print-certs "$GITHUB_WORKSPACE/Finly.apk"
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEYSTORE_FILE: ${{ runner.temp }}/finly.p12
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Finly-apk
+          path: Finly.apk
+          retention-days: 7
+      - name: Publicar para baixar
+        run: gh release create "v1.0.$BUILD_NUMBER" Finly.apk --target "$GITHUB_SHA" --title "Finly 1.0.$BUILD_NUMBER" --notes "Baixe o Finly.apk no celular Android e toque para instalar."
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_NUMBER: ${{ github.run_number }}
+
+  emulator:
+    if: github.event_name == 'workflow_dispatch' && inputs.emulator
+    needs: apk
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - uses: actions/download-artifact@v8
+        with:
+          name: Finly-apk
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          script: |
+            adb install Finly.apk
+            adb shell am start -W -n app.finly.mobile/.MainActivity
+            sleep 25
+            adb exec-out screencap -p > tela.png
+            adb shell pidof app.finly.mobile
+            adb logcat -d -s Capacitor/Console:* AndroidRuntime:E | tail -30
+      - uses: actions/upload-artifact@v7
+        with:
+          name: tela
+          path: tela.png
+          retention-days: 3
