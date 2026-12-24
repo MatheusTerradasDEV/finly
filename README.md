@@ -31,4 +31,4 @@ O assistente envia sua pergunta e os registros financeiros necessários à OpenA
 
 O workflow **App Android** gera um `Finly.apk` assinado a cada mudança no app enviada à branch `main` e publica em **Releases**. Requer Android 8 ou superior. Guarde uma cópia da pasta local `.android-key`: sem essa chave, novas versões não instalam por cima da antiga.
 
-O workflow **Manter Supabase ativo** consulta o banco duas vezes por dia para evitar a pausa por inatividade do plano gratuito.
+O workflow **Manter Supabase ativo** consulta o banco uma vez por semana (segunda-feira) para evitar a pausa por inatividade do plano gratuito.

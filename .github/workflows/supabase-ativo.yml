@@ -4,8 +4,7 @@ name: Manter Supabase ativo
 # Faz consultas reais, só de leitura, com a chave pública. As regras de acesso não devolvem nenhum dado.
 on:
   schedule:
-    - cron: '17 9 * * *'
-    - cron: '43 21 * * *'
+    - cron: '17 9 * * 1' # toda segunda-feira, 6h17 no horário de Brasília
   workflow_dispatch:
 
 permissions: {}
