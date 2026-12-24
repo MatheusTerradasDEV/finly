@@ -1,5 +1,5 @@
 import { supabase } from '../lib/supabase'
-import type { Category, Installment, Purchase, PurchaseItem, Transaction, TransactionPayment, WorkspaceData } from '../types'
+import type { Category, Installment, Purchase, PurchaseItem, Transaction, TransactionPayment, Vehicle, VehicleMaintenance, WorkspaceData } from '../types'
 
 function client() {
   if (!supabase) throw new Error('Conexão com o Supabase não configurada.')
@@ -8,17 +8,21 @@ function client() {
 
 export async function loadWorkspace(userId: string): Promise<WorkspaceData> {
   const db = client()
-  const [profile, categories, transactions, installments, purchases, payments] = await Promise.all([
+  const [profile, categories, transactions, installments, purchases, payments, vehicles, maintenances] = await Promise.all([
     db.from('profiles').select('*').eq('id', userId).single(),
     db.from('categories').select('*').order('name'),
     db.from('transactions').select('*, category:categories(*)').order('transaction_date', { ascending: false }),
     db.from('installments').select('*, purchase:purchases(name,category_id,category:categories(*))').order('due_date'),
     db.from('purchases').select('*').order('created_at', { ascending: false }),
     db.from('transaction_payments').select('*'),
+    db.from('vehicles').select('*').order('created_at'),
+    db.from('vehicle_maintenances').select('*').order('service_date', { ascending: false }).order('odometer_km', { ascending: false }),
   ])
   // Sem a migration de pagamentos mensais o app continua funcionando, só sem o controle mês a mês.
   const paymentsAvailable = !payments.error
   if (payments.error && !isMissingTable(payments.error)) throw payments.error
+  const vehiclesAvailable = !vehicles.error && !maintenances.error
+  for (const result of [vehicles, maintenances]) if (result.error && !isMissingTable(result.error)) throw result.error
   for (const result of [profile, categories, transactions, installments, purchases]) if (result.error) throw result.error
   return {
     profile: profile.data,
@@ -28,6 +32,9 @@ export async function loadWorkspace(userId: string): Promise<WorkspaceData> {
     purchases: (purchases.data ?? []) as Purchase[],
     payments: (paymentsAvailable ? payments.data ?? [] : []) as TransactionPayment[],
     paymentsAvailable,
+    vehicles: (vehiclesAvailable ? vehicles.data ?? [] : []) as Vehicle[],
+    maintenances: (vehiclesAvailable ? maintenances.data ?? [] : []) as VehicleMaintenance[],
+    vehiclesAvailable,
   }
 }
 

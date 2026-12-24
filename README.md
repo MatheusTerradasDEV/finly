@@ -17,6 +17,7 @@ Aplicação de finanças pessoais feita com React, TypeScript, Vite, Tailwind CS
 - Compras à vista ou parceladas, com criação, edição e exclusão; alterações no cronograma acontecem de forma atômica no banco.
 - **Contas do mês**: parcelas, despesas e receitas em uma só tela, sempre por data de vencimento, com total, pago e em aberto.
 - Receitas e despesas pontuais ou recorrentes.
+- **Veículos** (moto e carro): manutenções por km, aviso da próxima troca e débitos (IPVA, licenciamento, multas) ligados a Contas do mês.
 - Categorias pessoais editáveis.
 - Projeção de seis meses e simulador de compra sem salvar dados.
 - Assistente financeiro com consulta autenticada; requer configurar `OPENAI_API_KEY` nos secrets da Edge Function.

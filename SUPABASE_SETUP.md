@@ -8,13 +8,15 @@ A última migration garante a coluna `items` (pode ser executada mesmo que a ant
 
 As migrations criam o perfil vinculado a `auth.users`, categorias pessoais padrão, transações, compras e parcelas; ativam RLS e geram parcelas em uma única operação, distribuindo centavos restantes nas primeiras parcelas. Também atualizam o saldo quando lançamentos são pagos/reabertos e reconstroem parcelas com segurança ao editar uma compra. As funções usam a sessão autenticada, então o usuário não escolhe o `user_id` de destino.
 
+A migration [`20261224000000_vehicles.sql`](supabase/migrations/20261224000000_vehicles.sql) cria os veículos e as manutenções e liga lançamentos a um veículo. Sem ela, só a página **Veículos** fica indisponível.
+
 ## Acesso somente para usuários administrados
 
 O app oferece somente login e recuperação de senha, sem cadastro público. No Supabase Dashboard, abra **Authentication > Users > Add user** para criar cada conta autorizada. No projeto remoto, desative **Allow new users to sign up** em **Authentication > Settings**. A configuração local em `supabase/config.toml` também mantém `enable_signup = false` ao sincronizar configurações com a CLI. Depois que o usuário existir no Supabase Auth, execute o SQL de carga inicial correspondente no SQL Editor.
 
 ## Aplicar
 
-No Supabase Dashboard, abra **SQL Editor** e execute os dois arquivos, na ordem indicada. Também é possível aplicar migrations pela Supabase CLI após autenticar e vincular o projeto (`supabase link --project-ref fclivceazduqvsvprhqj`) e executar `supabase db push` com a senha correta do banco.
+No Supabase Dashboard, abra **SQL Editor** e execute os arquivos de `supabase/migrations`, em ordem. Também é possível aplicar migrations pela Supabase CLI após autenticar e vincular o projeto (`supabase link --project-ref fclivceazduqvsvprhqj`) e executar `supabase db push` com a senha correta do banco.
 
 Escolha um método de aplicação. Se executar pelo SQL Editor, não aplique a mesma migration novamente pela CLI sem primeiro registrar/alinhar o histórico de migrations.
 

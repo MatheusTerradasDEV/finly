@@ -580,6 +580,45 @@ button.act-check:active:not(:disabled) { transform: scale(.92); }
   .month-layout { grid-template-columns: 340px minmax(0, 1fr); gap: 24px; }
 }
 
+/* ---------- Veículos ---------- */
+.button-small-primary { min-height: 32px; padding: 0 12px; border-radius: 9px; color: var(--ink); background: var(--lime); font-size: 12.5px; }
+.button-small-primary:hover:not(:disabled) { background: var(--lime-2); }
+.m-summary-split { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 10px; padding-top: 12px; border-top: 1px solid #ffffff1f; }
+.m-summary-split > div { display: grid; gap: 2px; }
+.m-summary-split b { font: 600 16px var(--display); font-variant-numeric: tabular-nums; }
+.m-summary-split .m-in { color: var(--lime); }
+.vehicles-page .button-small-primary { min-height: 38px; }
+.vehicle-tabs { display: flex; gap: 8px; overflow-x: auto; padding: 2px; scrollbar-width: none; }
+.vehicle-tabs button { min-height: 44px; flex: 0 0 auto; display: flex; align-items: center; gap: 8px; padding: 0 14px; border: 1px solid var(--line); border-radius: 12px; color: var(--ink-2); background: var(--surface); font-size: 14px; font-weight: 600; cursor: pointer; }
+.vehicle-tabs button[aria-pressed="true"] { border-color: var(--ink); color: #fff; background: var(--ink); }
+.vehicle-hero-top { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
+.vehicle-hero-top > div { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.vehicle-hero-top h2 { margin: 0; overflow-wrap: anywhere; font: 600 18px/1.25 var(--display); }
+.vehicle-hero-top .icon-button { width: 44px; height: 44px; margin-right: -8px; color: #b0b4bb; }
+.vehicle-hero-top .icon-button:hover { color: #fff; background: #ffffff1a; }
+.vehicle-badge { width: 46px; height: 46px; flex: 0 0 auto; display: grid; place-items: center; border-radius: 14px; color: var(--ink); background: var(--lime); }
+.vehicle-km { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.vehicle-km strong { font: 600 30px/1.15 var(--display); letter-spacing: -1px; font-variant-numeric: tabular-nums; }
+.vehicle-km .hero-chip { min-height: 40px; padding: 0 15px; }
+.vehicle-dot { width: 10px; height: 10px; flex: 0 0 auto; border-radius: 50%; background: var(--green); }
+.vehicle-soon { background: #d9962b; }
+.vehicle-late { background: var(--red); }
+.vehicle-row-icon { width: 36px; height: 36px; flex: 0 0 auto; display: grid; place-items: center; border-radius: 11px; color: var(--ink-2); background: var(--line-2); }
+.vehicle-empty { margin: 0 !important; padding: 18px; border: 1px dashed #cfd0c9; border-radius: 16px; font-size: 14px !important; line-height: 1.5; }
+.vehicles-page .m-section > .text-button { justify-self: start; }
+.vehicles-page .month-main { gap: 24px; }
+.vehicle-lookup { display: flex; gap: 12px; padding: 16px; border-radius: 16px; color: var(--ink-2); background: #ebebe5; }
+.vehicle-lookup > svg { flex: 0 0 auto; }
+.vehicle-lookup strong { color: var(--ink); font-size: 14px; }
+.vehicle-lookup p { margin: 3px 0 12px; font-size: 13px; line-height: 1.5; }
+.vehicle-lookup-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.vehicle-lookup a { text-decoration: none; }
+.vehicle-detail-actions .button:first-child { grid-column: auto; }
+.vehicle-switch button.type-selected { color: var(--ink); }
+.vehicle-next { margin: 0; padding: 14px; border: 1px solid var(--line); border-radius: 14px; }
+.vehicle-next legend { float: left; width: 100%; padding: 0; color: var(--ink); font-size: 14px; font-weight: 600; }
+.vehicle-next p { clear: both; margin: 0 0 12px; padding-top: 3px; color: var(--muted); font-size: 12.5px; line-height: 1.45; }
+
 /* ---------- Folhas ---------- */
 .sheet-backdrop { position: fixed; inset: 0; z-index: 45; display: flex; align-items: flex-end; justify-content: center; background: #14161a73; animation: fade-in .15s ease-out; }
 .sheet-card { width: min(560px, 100%); max-height: 88dvh; overflow-y: auto; overscroll-behavior: contain; padding: 0 20px calc(20px + env(safe-area-inset-bottom)); border-radius: 24px 24px 0 0; outline: none; background: var(--surface); animation: sheet-in .24s cubic-bezier(.2, .8, .3, 1); }

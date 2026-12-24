@@ -29,6 +29,8 @@ export interface Transaction {
   recurrence_interval: Recurrence | null
   recurrence_end_date: string | null
   updated_at?: string
+  vehicle_id?: string | null
+  vehicle_charge?: VehicleCharge | 'maintenance' | null
   category?: Category | null
 }
 
@@ -80,4 +82,38 @@ export interface WorkspaceData {
   payments: TransactionPayment[]
   /** false enquanto a migration de pagamentos mensais não foi aplicada. */
   paymentsAvailable: boolean
+  vehicles: Vehicle[]
+  /** Mais recentes primeiro. */
+  maintenances: VehicleMaintenance[]
+  /** false enquanto a migration de veículos não foi aplicada. */
+  vehiclesAvailable: boolean
+}
+
+export type VehicleKind = 'motorcycle' | 'car'
+export type VehicleCharge = 'ipva' | 'licensing' | 'fine' | 'insurance' | 'other'
+export type MaintenanceKind = 'oil' | 'filter' | 'tires' | 'brakes' | 'chain' | 'battery' | 'review' | 'other'
+
+export interface Vehicle {
+  id: string
+  user_id: string
+  kind: VehicleKind
+  name: string
+  plate: string | null
+  renavam: string | null
+  year: number | null
+  current_km: number
+}
+
+export interface VehicleMaintenance {
+  id: string
+  vehicle_id: string
+  transaction_id: string | null
+  kind: MaintenanceKind
+  title: string
+  service_date: string
+  odometer_km: number
+  cost: number | null
+  next_km: number | null
+  next_date: string | null
+  notes: string | null
 }

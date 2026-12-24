@@ -1,7 +1,7 @@
 import { Suspense, lazy, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import {
   ArrowDownLeft, ArrowLeft, ArrowRight, ArrowUpRight, CalendarDays,
-  Check, CheckCircle2, ChevronDown, CircleHelp, CreditCard, History, LayoutDashboard,
+  Check, CheckCircle2, ChevronDown, CircleHelp, CreditCard, History, LayoutDashboard, Motorbike,
   House, LogOut, MoreHorizontal, Pencil, Plus, Receipt, Repeat, RotateCcw, Search, Settings2, ShieldCheck, ShoppingBag, Sparkles,
   Trash2, TrendingDown, TrendingUp, Wallet, X, type LucideIcon,
 } from 'lucide-react'
@@ -10,9 +10,11 @@ import { useFinance } from './hooks/useFinance'
 import { createPurchase, createTransaction, deleteCategory, deletePurchase, deletePurchases, deleteTransaction, endRecurrence, markInstallmentsPaid, payOccurrence, saveCategory, unpayOccurrence, setInstallmentStatus, setTransactionStatus, updateBalance, updatePurchase, updateTransaction, type PurchaseInput } from './services/finance'
 import type { Category, Installment, Purchase, Recurrence, Transaction, TransactionKind, WorkspaceData } from './types'
 import { calculateProjection, currency, entryFromInstallment, entryFromOccurrence, formatDate, indexPayments, localDate, monthKey, monthLabel, monthOccurrences, monthSummary, occurrencesBetween, recurrenceLabel, sumEntries, todayKey, type MonthEntry, type Occurrence, type PaymentIndex } from './utils/finance'
+import { BottomSheet, ConfirmDialog, EmptyState, EntryRow, ModalFrame, moneyInput, parseMoney, shortDate } from './components/ui'
+import VehiclesPage from './components/VehiclesPage'
 import './styles.css'
 
-type Page = 'dashboard' | 'purchases' | 'month' | 'history' | 'forecast' | 'assistant'
+type Page = 'dashboard' | 'purchases' | 'month' | 'vehicles' | 'history' | 'forecast' | 'assistant'
 type Modal = 'purchase' | 'transaction' | 'balance' | 'categories' | 'simulator' | null
 type Notice = { kind: 'success' | 'error'; text: string } | null
 const ProjectionChart = lazy(() => import('./components/ProjectionChart'))
@@ -22,14 +24,15 @@ const navigation: { id: Page; label: string; icon: LucideIcon }[] = [
   { id: 'dashboard', label: 'Visão geral', icon: LayoutDashboard },
   { id: 'month', label: 'Contas do mês', icon: Receipt },
   { id: 'purchases', label: 'Compras', icon: ShoppingBag },
+  { id: 'vehicles', label: 'Veículos', icon: Motorbike },
   { id: 'history', label: 'Histórico de compras', icon: History },
   { id: 'forecast', label: 'Previsão financeira', icon: TrendingUp },
   { id: 'assistant', label: 'Assistente', icon: Sparkles },
 ]
 const navigationGroups = [
   { label: 'INÍCIO', items: navigation.slice(0, 1) },
-  { label: 'FINANÇAS', items: navigation.slice(1, 4) },
-  { label: 'PLANEJAMENTO', items: navigation.slice(4) },
+  { label: 'FINANÇAS', items: navigation.slice(1, 5) },
+  { label: 'PLANEJAMENTO', items: navigation.slice(5) },
 ]
 
 /** Destinos fixos da barra inferior no celular; os demais ficam na folha "Mais". */
@@ -53,6 +56,8 @@ const errorTranslations: [RegExp, string][] = [
   [/reopen paid installments/i, 'Esta compra já tem parcelas pagas. Reabra-as antes de alterar valores ou parcelas.'],
   [/at least one cent|invalid purchase amount/i, 'Valor ou quantidade de parcelas inválidos. Cada parcela precisa ter pelo menos R$ 0,01.'],
   [/category not found/i, 'Categoria não encontrada. Atualize a página e tente novamente.'],
+  [/vehicle not found/i, 'Veículo não encontrado. Ele pode ter sido excluído.'],
+  [/invalid charge amount/i, 'Confira o valor e a quantidade de parcelas.'],
   [/purchase not found/i, 'Compra não encontrada. Ela pode ter sido excluída.'],
   [/invalid purchase items/i, 'A lista de produtos é inválida.'],
   [/authentication required|jwt/i, 'Sua sessão expirou. Entre novamente.'],
@@ -113,8 +118,8 @@ export default function App() {
 
   async function withAction(action: () => Promise<unknown>, message: string | ((result: unknown) => string)) {
     setBusy(true)
-    try { const result = await action(); await finance.reload(); closeModal(); setNotice({ kind: 'success', text: typeof message === 'function' ? message(result) : message }) }
-    catch (error) { setNotice({ kind: 'error', text: friendlyError(error) }) }
+    try { const result = await action(); await finance.reload(); closeModal(); setNotice({ kind: 'success', text: typeof message === 'function' ? message(result) : message }); return true }
+    catch (error) { setNotice({ kind: 'error', text: friendlyError(error) }); return false }
     finally { setBusy(false) }
   }
 
@@ -174,6 +179,7 @@ export default function App() {
           {finance.loading && !data ? <LoadingState /> : data && split ? <>
             {page === 'dashboard' && <Dashboard data={data} payments={payments} month={selectedMonth} setMonth={setSelectedMonth} openModal={openModal} openPage={setPage} />}
             {page === 'purchases' && <PurchasesPage data={split.active} finishedCount={split.finishedIds.size} openHistory={() => setPage('history')} openCreate={() => openModal('purchase')} onEdit={(purchase) => { setEditingPurchase(purchase); setModal('purchase') }} busy={busy} onToggle={toggleInstallment} onDelete={(id) => void withAction(() => deletePurchase(id), 'Compra excluída e parcelas removidas.')} />}
+            {page === 'vehicles' && <VehiclesPage data={data} userId={user!.id} busy={busy} act={withAction} onToggle={toggleOccurrence} />}
             {page === 'history' && <HistoryPage data={data} schedule={split.schedule} finishedIds={split.finishedIds} busy={busy} onReopen={(item) => void withAction(() => setInstallmentStatus(item), 'Parcela reaberta. A compra voltou para a lista de compras ativas.')} onDelete={(ids) => void withAction(() => deletePurchases(ids), ids.length === 1 ? 'Compra excluída definitivamente do histórico.' : `${ids.length} compras excluídas definitivamente do histórico.`)} />}
             {page === 'month' && <MonthPage data={data} payments={payments} month={selectedMonth} setMonth={setSelectedMonth} busy={busy} openPurchases={() => setPage('purchases')} onToggleInstallment={toggleInstallment} onToggleOccurrence={toggleOccurrence} onMarkSelected={(ids) => void withAction(() => markInstallmentsPaid(ids), (finished) => `${ids.length} ${ids.length === 1 ? 'parcela marcada como paga' : 'parcelas marcadas como pagas'}.${finishedMessage(finished as string[])}`)} onEdit={(tx) => { setEditingTransaction(tx); setTransactionKind(tx.type); setModal('transaction') }} onDelete={(tx) => void withAction(() => deleteTransaction(tx.id), tx.recurring ? 'Série recorrente excluída.' : 'Lançamento excluído.')} onEndSeries={(tx, date) => void withAction(() => endRecurrence(tx, date), `"${tx.description}" não será mais cobrado a partir de ${monthLabel(new Date(`${date}T12:00:00`))}.`)} />}
             {page === 'forecast' && <ForecastPage data={data} payments={payments} />}
@@ -212,46 +218,12 @@ export default function App() {
   )
 }
 
-/** "18 dez" no ano atual, "18 dez 2027" nos demais. */
-const shortDate = (value: string) => {
-  const date = new Date(`${value}T12:00:00`)
-  const month = new Intl.DateTimeFormat('pt-BR', { month: 'short' }).format(date).replace('.', '')
-  return `${date.getDate()} ${month}${date.getFullYear() === new Date().getFullYear() ? '' : ` ${date.getFullYear()}`}`
-}
-
 function BottomTab({ label, icon: Icon, active, opensSheet = false, onClick }: { label: string; icon: LucideIcon; active: boolean; opensSheet?: boolean; onClick: () => void }) {
   return <button className={`bottom-tab ${active ? 'bottom-tab-active' : ''}`} aria-current={active && !opensSheet ? 'page' : undefined} aria-haspopup={opensSheet ? 'dialog' : undefined} onClick={onClick}><span className="bottom-tab-icon"><Icon size={21} strokeWidth={active ? 2.3 : 1.9} /></span><span>{label}</span></button>
 }
 
 function SheetAction({ icon: Icon, tone, title, text, onClick }: { icon: LucideIcon; tone: 'red' | 'green' | 'violet' | 'blue'; title: string; text: string; onClick: () => void }) {
   return <button className="sheet-action" onClick={onClick}><span className={`stat-icon tone-${tone}`}><Icon size={19} /></span><span><strong>{title}</strong><small>{text}</small></span><ArrowRight size={16} /></button>
-}
-
-/** Impede que a página role por trás de uma janela aberta no celular. */
-function useScrollLock() {
-  useEffect(() => { document.body.classList.add('scroll-locked'); return () => document.body.classList.remove('scroll-locked') }, [])
-}
-
-function BottomSheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
-  const card = useRef<HTMLElement>(null)
-  const close = useRef(onClose)
-  close.current = onClose
-  useScrollLock()
-  useEffect(() => {
-    const previous = document.activeElement as HTMLElement | null
-    card.current?.focus()
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') close.current()
-      if (event.key !== 'Tab' || !card.current) return
-      const buttons = card.current.querySelectorAll<HTMLElement>('button')
-      const first = buttons[0]; const last = buttons[buttons.length - 1]
-      if (event.shiftKey && (document.activeElement === first || document.activeElement === card.current)) { event.preventDefault(); last.focus() }
-      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus() }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => { window.removeEventListener('keydown', onKey); previous?.focus({ preventScroll: true }) }
-  }, [])
-  return <div className="sheet-backdrop" onClick={(event) => event.target === event.currentTarget && onClose()}><section ref={card} className="sheet-card" role="dialog" aria-modal="true" aria-label={title} tabIndex={-1}><header className="sheet-header"><h2>{title}</h2><button className="icon-button" aria-label="Fechar" onClick={onClose}><X size={19} /></button></header>{children}</section></div>
 }
 
 function SetupScreen() {
@@ -451,12 +423,6 @@ function Segmented<T extends string>({ value, options, onChange, label }: { valu
   return <div className="segmented" role="tablist" aria-label={label}>{options.map(([id, text]) => <button key={id} role="tab" aria-selected={value === id} className={value === id ? 'segmented-active' : ''} onClick={() => onChange(id)}>{text}</button>)}</div>
 }
 
-function EntryRow({ entry, busy, onToggle, onOpen }: { entry: MonthEntry; busy: boolean; onToggle: () => void; onOpen?: () => void }) {
-  const verb = entry.kind === 'income' ? 'recebido' : 'pago'
-  const content = <><span className="m-row-main"><strong>{entry.title}</strong><small className={entry.overdue ? 'm-overdue' : ''}>{entry.overdue ? 'Venceu ' : ''}{shortDate(entry.date)}{entry.detail && ` · ${entry.detail}`}{entry.occurrence?.recurring && <Repeat size={12} aria-label="Recorrente" />}</small></span><strong className={`m-row-amount ${entry.kind === 'income' ? 'amount-income' : ''}`}>{entry.kind === 'income' ? '+ ' : ''}{currency(entry.amount)}</strong></>
-  return <div className={`m-row ${entry.paid ? 'm-row-done' : ''}`}><button className={`act-check ${entry.paid ? 'act-checked' : ''}`} disabled={busy} onClick={onToggle} title={entry.paid ? 'Desfazer' : `Marcar como ${verb}`} aria-label={entry.paid ? `Desfazer ${entry.title}` : `Marcar ${entry.title} como ${verb}`}>{entry.paid && <Check size={14} strokeWidth={3} />}</button>{onOpen ? <button className="m-row-open" aria-haspopup="dialog" onClick={onOpen}>{content}</button> : content}</div>
-}
-
 /** Tudo o que vence no mês em um só lugar: parcelas, despesas e receitas. */
 function MonthPage({ data, payments, month, setMonth, busy, openPurchases, onToggleInstallment, onToggleOccurrence, onMarkSelected, onEdit, onDelete, onEndSeries }: { data: WorkspaceData; payments: PaymentIndex; month: Date; setMonth: (date: Date) => void; busy: boolean; openPurchases: () => void; onToggleInstallment: (item: Installment) => void; onToggleOccurrence: (item: Occurrence) => void; onMarkSelected: (ids: string[]) => void; onEdit: (tx: Transaction) => void; onDelete: (tx: Transaction) => void; onEndSeries: (tx: Transaction, date: string) => void }) {
   const [kind, setKind] = useState<'all' | MonthEntry['kind']>('all')
@@ -585,22 +551,7 @@ function MonthSelector({ month, setMonth, compact = false }: { month: Date; setM
   return <div className={`month-selector ${compact ? 'month-compact' : ''}`}><button className="icon-button" aria-label="Mês anterior" onClick={() => setMonth(new Date(month.getFullYear(), month.getMonth() - 1, 1, 12))}><ArrowLeft size={16} /></button><span>{compact ? <CalendarDays size={15} /> : null}<span className="month-name">{monthLabel(month)}</span></span><button className="icon-button" aria-label="Próximo mês" onClick={() => setMonth(new Date(month.getFullYear(), month.getMonth() + 1, 1, 12))}><ArrowRight size={16} /></button></div>
 }
 
-function ModalFrame({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
-  useScrollLock()
-  useEffect(() => { const onKey = (event: KeyboardEvent) => event.key === 'Escape' && onClose(); window.addEventListener('keydown', onKey); return () => window.removeEventListener('keydown', onKey) }, [onClose])
-  return <div className="modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && onClose()}><section className="modal-card" role="dialog" aria-modal="true" aria-label={title}><div className="modal-header"><div><span className="eyebrow">FINLY · SEU ESPAÇO</span><h2>{title}</h2></div><button className="icon-button" aria-label="Fechar" onClick={onClose}><X size={19} /></button></div>{children}</section></div>
-}
-
 type ItemDraft = { key: number; name: string; amount: string }
-
-/** Aceita "1.234,56", "1234,56", "1234.56" e "R$ 12,90". Retorna NaN quando o texto não é um valor. */
-function parseMoney(value: string) {
-  const clean = value.replace(/\s|R\$/g, '')
-  if (!clean) return 0
-  const normalized = clean.includes(',') || /^\d{1,3}(\.\d{3})+$/.test(clean) ? clean.replace(/\./g, '').replace(',', '.') : clean
-  return /^\d*\.?\d{0,2}$/.test(normalized) ? Number(normalized) || 0 : Number.NaN
-}
-const moneyInput = (value: number) => value ? value.toFixed(2).replace('.', ',') : ''
 
 function PurchaseForm({ initial, categories, busy, onSubmit, onCancel }: { initial: Purchase | null; categories: Category[]; busy: boolean; onSubmit: (input: PurchaseInput) => void; onCancel: () => void }) {
   const nextKey = useRef(0)
@@ -733,12 +684,5 @@ function CategoriesForm({ userId, categories, busy, setBusy, reload, notify }: {
   return <div className="category-manager"><p className="modal-intro">Crie categorias que façam sentido para sua rotina. Elas ajudam a entender para onde vai seu dinheiro.</p><form className="category-create" onSubmit={(event) => void save(event)}><label>Nome<input value={name} onChange={(event) => setName(event.target.value)} placeholder="Ex.: Educação" maxLength={60} required /></label><label className="color-label">Cor<input type="color" value={color} onChange={(event) => setColor(event.target.value)} /></label><button className="button button-primary" disabled={busy}><Plus size={16} /> {editing ? 'Salvar' : 'Adicionar'}</button></form><div className="category-list">{categories.map((item) => <div className="category-manager-row" key={item.id}><span className="category-color-dot" style={{ background: item.color }} /><strong>{item.name}</strong><span className="category-manager-actions"><button className="text-button" onClick={() => { setEditing(item.id); setName(item.name); setColor(item.color) }}>Editar</button><button className="text-button danger-text" disabled={busy} onClick={() => void remove(item.id)}>Excluir</button></span></div>)}</div></div>
 }
 
-function ConfirmDialog({ title, text, confirmLabel = 'Excluir', onCancel, onConfirm }: { title: string; text: string; confirmLabel?: string; onCancel: () => void; onConfirm: () => void }) {
-  useScrollLock()
-  useEffect(() => { const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') { event.stopPropagation(); onCancel() } }; window.addEventListener('keydown', onKey, true); return () => window.removeEventListener('keydown', onKey, true) }, [onCancel])
-  return <div className="confirm-backdrop" onMouseDown={(event) => event.target === event.currentTarget && onCancel()}><div className="confirm-card" role="alertdialog" aria-modal="true" aria-label={title}><span className="confirm-icon"><Trash2 size={19} /></span><h3>{title}</h3><p>{text}</p><div className="modal-actions confirm-actions"><button className="button button-outline" onClick={onCancel} autoFocus>Cancelar</button><button className="button button-danger" onClick={onConfirm}>{confirmLabel}</button></div></div></div>
-}
-
 function EmptyInline({ title, text }: { title: string; text: string }) { return <div className="empty-inline"><div className="empty-inline-icon"><Sparkles size={17} /></div><strong>{title}</strong><span>{text}</span></div> }
-function EmptyState({ icon: Icon, title, text, action }: { icon: LucideIcon; title: string; text: string; action?: ReactNode }) { return <div className="empty-state"><div className="empty-state-icon"><Icon size={22} /></div><h3>{title}</h3><p>{text}</p>{action}</div> }
 function LoadingState() { return <div className="loading-state"><div className="loading-spinner" /><span>Carregando seus dados...</span></div> }
