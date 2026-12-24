@@ -1,0 +1,12 @@
+node_modules/
+dist/
+.env
+.env.*
+!.env.example
+.supabase/
+
+.vercel/
+*.tsbuildinfo
+
+# Dados financeiros pessoais: nunca versionar
+supabase/seed_*.sql
